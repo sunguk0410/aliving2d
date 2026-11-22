@@ -128,8 +128,21 @@ class Job:
             self.st['steps'][key].update(kw)
             self.st['updated'] = time.time()
             tmp = self.path + '.tmp'
-            json.dump(self.st, open(tmp, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
-            os.replace(tmp, self.path)
+            with open(tmp, 'w', encoding='utf-8') as fh:
+                json.dump(self.st, fh, ensure_ascii=False, indent=1)
+            # Windows: the replace is refused while someone has status.json open (the dashboard server reads it every
+            # few seconds, antivirus, the indexer) - wait a moment and try again; never let it fail a step
+            for i in range(40):
+                try:
+                    os.replace(tmp, self.path)
+                    return
+                except PermissionError:
+                    time.sleep(0.05 * (1 + i % 5))
+            try:                                       # still held: write in place (a reader may see it half-written once)
+                with open(self.path, 'w', encoding='utf-8') as fh:
+                    json.dump(self.st, fh, ensure_ascii=False, indent=1)
+            except OSError:
+                traceback.print_exc()
 
     def top(self, **kw):
         with self.lock:
