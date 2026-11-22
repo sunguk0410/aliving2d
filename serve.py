@@ -33,8 +33,8 @@ SEETHROUGH_PORT = seethrough.DEFAULT_PORT
 WORK = Path(ROOT) / 'work'
 EXTRAS = ('physics', 'arms', 'body', 'fx', 'presets')     # py/artisan.py EXTRAS
 JOB_ID = __import__('re').compile(r'[0-9]{4}-[0-9]{6}-[0-9a-f]{4}|[a-z0-9_-]{1,40}')
-STEP_KEYS = ('prepare', 'base', 'upscale', 'body', 'headcrop', 'head', 'mouth', 'smile', 'ears', 'earsplit', 'rig',
-             'front', 'parts')   # the last two: jobs from before the waist-up base
+STEP_KEYS = ('prepare', 'base', 'upscale', 'body', 'headcrop', 'head', 'mouth', 'smile', 'ears', 'earsplit', 'outfits',
+             'rig', 'front', 'parts')   # the last two: jobs from before the waist-up base
 
 
 def pid_alive(pid):
@@ -72,9 +72,39 @@ def v2_jobs():
                     j['options'] = {}
                 if j['options'].get('name'):         # renamed on a dashboard
                     j['name'] = j['options']['name']
+                j['outfits'] = outfit_list(d)
                 out.append(j)
     out.sort(key=lambda j: j.get('created', 0), reverse=True)
     return out
+
+
+OUTFIT_ID = __import__('re').compile(r'o[0-9a-f]{4,12}')
+
+
+def outfit_list(d):
+    """The job's outfits (py/outfit.py): [{id, name, file, status, error, picture}] - picture = the dressed
+    drawing once it is lined up."""
+    try:
+        items = json.loads((d / 'outfits.json').read_text(encoding='utf-8')).get('list', [])
+    except (OSError, ValueError):
+        return []
+    out = []
+    for o in items:
+        if not isinstance(o, dict) or not OUTFIT_ID.fullmatch(str(o.get('id', ''))):
+            continue
+        od = d / 'outfits' / o['id']
+        try:
+            st = json.loads((od / 'state.json').read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            st = {}
+        out.append(dict(o, status=st.get('status') or 'waiting', error=st.get('error'),
+                        picture=f'outfits/{o["id"]}/outfit.png' if (od / 'outfit.png').is_file() else None))
+    return out
+
+
+def save_outfits(d, items):
+    keep = [{k: o[k] for k in ('id', 'name', 'file') if k in o} for o in items]
+    (d / 'outfits.json').write_text(json.dumps({'list': keep}, ensure_ascii=False), encoding='utf-8')
 
 
 def v2_start(job_dir, start=None):
@@ -335,6 +365,9 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json({'id': m.group(1)}, 202)
         if path == '/api/v2/expressions':
             return self._save_expression()
+        m = re.fullmatch(r'/api/v2/jobs/([A-Za-z0-9_-]{1,40})/outfits(?:/(o[0-9a-f]{4,12})/(delete|retry))?', path)
+        if m and JOB_ID.fullmatch(m.group(1)):
+            return self._outfit_post(WORK / m.group(1), m.group(2), m.group(3))
         m = re.fullmatch(r'/api/v2/jobs/([A-Za-z0-9_-]{1,40})/options', path)
         if m and JOB_ID.fullmatch(m.group(1)):
             # per-job rig options, in their own file (the running pipeline rewrites status.json)
@@ -387,6 +420,62 @@ class Handler(SimpleHTTPRequestHandler):
             f.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding='utf-8')
             return self._json({'stopped': True})
         return self._json({'error': 'not found'}, 404)
+
+    def _outfit_post(self, d, oid, action):
+        """Outfits of a job (py/outfit.py): add one (the body is the picture of the top, X-Name its name), delete
+        one, or make one again. The pipeline goes on from 'outfits' (or the rig after a delete) when it is idle;
+        a running pipeline picks a new outfit up at its 'outfits' step."""
+        import secrets
+        import shutil as _sh
+        f = d / 'status.json'
+        if not f.is_file():
+            return self._json({'error': '작업이 없습니다'}, 404)
+        items = outfit_list(d)
+        if oid is None:
+            body = self._body(40 * 1024 * 1024)
+            if not body:
+                self.close_connection = True
+                return self._json({'error': '그림은 40MB 이하로 보내 주세요'}, 413)
+            ext = {bytes([0x89]) + b'PNG': 'png', bytes([0xFF, 0xD8, 0xFF]): 'jpg', b'RIFF': 'webp'}
+            kind = next((e for sig, e in ext.items() if body.startswith(sig)), None)
+            if not kind:
+                return self._json({'error': 'PNG / JPG / WEBP 그림만 올릴 수 있습니다'}, 400)
+            if len(items) >= 12:
+                return self._json({'error': '의상은 12벌까지 넣을 수 있습니다'}, 409)
+            oid = 'o' + secrets.token_hex(3)
+            od = d / 'outfits' / oid
+            od.mkdir(parents=True)
+            (od / f'cloth.{kind}').write_bytes(body)
+            name = ' '.join(unquote(self.headers.get('X-Name', '') or '').split())[:40] or f'의상 {len(items) + 1}'
+            items.append({'id': oid, 'name': name, 'file': f'outfits/{oid}/cloth.{kind}'})
+            start = 'outfits'
+        else:
+            o = next((x for x in items if x['id'] == oid), None)
+            if o is None:
+                return self._json({'error': '의상이 없습니다'}, 404)
+            od = d / 'outfits' / oid
+            if action == 'delete':
+                items.remove(o)
+                _sh.rmtree(od, ignore_errors=True)
+                start = 'rig'
+            else:                                      # retry: the drawing and the split again
+                for n in ('dressed.png', 'outfit.png', 'outfit.psd', 'state.json'):
+                    try:
+                        (od / n).unlink()
+                    except OSError:
+                        pass
+                start = 'outfits'
+        save_outfits(d, items)
+        st = json.loads(f.read_text(encoding='utf-8'))
+        busy = st.get('state') in ('running', 'starting') and pid_alive(st.get('pid'))
+        started = False
+        if not busy and (st.get('steps') or {}).get('rig', {}).get('status') in ('done', 'error'):
+            try:
+                v2_start(d, start)
+                started = True
+            except RuntimeError as err:
+                return self._json({'error': str(err)}, 409)
+        return self._json({'outfits': outfit_list(d), 'started': started})
 
     do_PUT = do_DELETE = do_PATCH = _not_allowed
 

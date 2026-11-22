@@ -95,7 +95,8 @@ def edge_weight(H, W, x0, y0, x1, y1, feather_x, feather_bottom):
 
 
 def compose(body_psd, base_png, head_psd, box, head_png, out, mouth_open=None, smile_eyes=None, ears=True, extras=(), ears_covered=None,
-            ears_split=None):
+            ears_split=None, outfits=()):
+    """outfits: [{name, label, psd, png}] - splits of the base picture redrawn in other tops (outfit.py)"""
     img_size = Image.open(base_png).size
     # --- the head: the whole face rig, on its own (finer) canvas
     head = load_psd(head_psd, grid=60)
@@ -143,21 +144,33 @@ def compose(body_psd, base_png, head_psd, box, head_png, out, mouth_open=None, s
     arms = add_arms(body, Lb['cx']) if 'arms' in extras else None
     specs = []
 
-    def body_spec(p):
+    def body_spec(p, name=None, opacity=None, group=None):
         z = np.zeros_like(p.warp.rest)
         keys = dict(p.keys)
         if p.name in ('back hair', 'front hair', 'neck', 'neckwear', 'headwear'):
             keys['angleX'] = {-1.0: turn_disp(p, Lb, -20.0, Rb, Db), 0.0: z, 1.0: turn_disp(p, Lb, 20.0, Rb, Db)}
             keys['angleY'] = {-1.0: nod_disp(p, Lb, -14.0, Rb, Db), 0.0: z, 1.0: nod_disp(p, Lb, 14.0, Rb, Db)}
-        return part_spec(p.name + '@body' if p.name == 'front hair' else p.name, p.rgba, p.warp, keys,
-                         bones=getattr(p, 'bones', None))
+        return part_spec(name or (p.name + '@body' if p.name == 'front hair' else p.name), p.rgba, p.warp, keys,
+                         opacity, group, bones=getattr(p, 'bones', None))
+
+    # the outfits: their clothing layers next to the base ones, switched by outfit_<name> (outfit.py)
+    from outfit import parts as outfit_parts, weave
+    sets, outfit_list = [], []
+    for o in outfits or ():
+        got = outfit_parts(o['psd'], o['png'], body.size, BODY_SKIP, has_arms=bool(arms), base=body)
+        if got:
+            sets.append(('outfit_' + o['name'], got))
+            outfit_list.append(dict(name=o['name'], label=o.get('label') or o['name'], param='outfit_' + o['name']))
+    if outfit_list:
+        outfit_list.insert(0, dict(name='default', label='기본', param='outfit_default'))
 
     # body below the head (in the artisan order), then the whole head block, then the long front hair
     rank = lambda n: ORDER.index(base_name(n)) if base_name(n) in ORDER else len(ORDER)
     head_first = rank('ears')
-    for p in sorted((p for p in body.parts if p.name != 'front hair'), key=lambda p: rank(p.name)):
+    woven = weave([p for p in body.parts if p.name != 'front hair'], sets, has_arms=bool(arms))
+    for p, nm, op, g in sorted(woven, key=lambda w: rank(w[0].name)):     # stable: an outfit's layer after the base one
         if rank(p.name) < head_first or base_name(p.name) in ('topwear', 'bottomwear', 'handwear', 'objects'):
-            specs.append(body_spec(p))
+            specs.append(body_spec(p, nm, op, g))
     for p in head.parts:
         if base_name(p.name) not in HEAD_BASES:
             continue
@@ -179,8 +192,10 @@ def compose(body_psd, base_png, head_psd, box, head_png, out, mouth_open=None, s
     physics = drive_physics(list(getattr(head, 'physics', [])) + list(getattr(body, 'physics', [])))
     if 'physics' in extras:
         physics += hand_lag_physics(arms)
-    model = write(specs, body.size, out, params=PARAMS + EXPR_PARAMS + BODY_PARAMS + (ARM_PARAMS if arms else []),
-                  physics=physics, arms=arms, extras=extras)
+    outfit_params = [dict(id=o['param'], min=0, max=1, default=1 if o['name'] == 'default' else 0, hidden=True)
+                     for o in outfit_list]
+    model = write(specs, body.size, out, params=PARAMS + EXPR_PARAMS + BODY_PARAMS + (ARM_PARAMS if arms else []) + outfit_params,
+                  physics=physics, arms=arms, extras=extras, outfits=outfit_list)
     return model, dict(k=k, ox=ox, oy=oy, head_parts=sum(1 for s_ in specs if s_.get('xf')))
 
 

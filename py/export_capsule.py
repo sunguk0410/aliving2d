@@ -31,9 +31,11 @@ README = """Aliving2D 모델 - 캡슐용 묶음
   p.track({ ParamAngleX: .., ParamAngleY: .., ParamEyeLOpen: .. })   // 카메라 값 (Live2D 표준 ID, Live2D 단위)
   p.react(trigger_type, intensity)                                    // 백엔드 반응
   p.setExpression(name) / p.playMotion(name) / p.talk(ms) / p.lookAt(x, y)
+  p.outfits -> [{name, label}]   p.setOutfit(name)                   // 상의 갈아입기 (0.6초 동안 섞임, 'default' = 원래 옷)
 
 모델 계약 (백엔드)
   modelJsonUrl = .../model/model.json   표정 = model.json 의 expressions[].name   모션 = motions[].name
+  의상 = model.json 의 outfits[].name (없으면 의상 바꾸기 없음)
   이 형식은 Cubism .moc3 가 아니라 Aliving2D 자체 형식입니다. Live2D SDK 없이 engine.js 로 그립니다.
 """
 

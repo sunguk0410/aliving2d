@@ -16,6 +16,8 @@ base picture, split twice - whole (body) and its head enlarged (face in detail) 
   ears      GPT: head.png with the hair over the ears    }
   earsplit  see-through on ears.png, only when an ear peeks out between the locks (hair_cover.ear_peek) or the
             job's option `earCover` is true; `earCover` false skips both
+  outfits   per outfit the user added (outfit.py): GPT dresses base.png in the top of the user's cloth picture,
+            lined up on base.png, see-through on it; one failing outfit is left out, the others go on
   rig       face rig on the head + body parts, composed into bundle v2 in bundles/<job id> (compose.py)
 
 Job folder: work/<id>/ with input.*, status.json and every step's files.
@@ -48,14 +50,15 @@ STEPS = [
     ('smile', '웃는 눈 그림 (GPT)'),
     ('ears', '귀 덮은 머리 그림 (GPT)'),
     ('earsplit', '귀 덮은 머리 파츠 (see-through)'),
+    ('outfits', '의상 (GPT + see-through)'),
     ('rig', '리깅 · 합치기 → 모델'),
 ]
 KEYS = [k for k, _ in STEPS]
 # what has to be made again when a step is made again (prepare / base / upscale: everything after them)
-DEPENDS = {'body': {'headcrop', 'head', 'mouth', 'smile', 'ears', 'earsplit', 'rig'},
+DEPENDS = {'body': {'headcrop', 'head', 'mouth', 'smile', 'ears', 'earsplit', 'outfits', 'rig'},
            'headcrop': {'head', 'mouth', 'smile', 'ears', 'earsplit', 'rig'},
            'head': {'rig'}, 'mouth': {'rig'}, 'smile': {'rig'}, 'ears': {'earsplit', 'rig'}, 'earsplit': {'rig'},
-           'rig': set()}
+           'outfits': {'rig'}, 'rig': set()}
 
 PROMPTS = {
     'base': (
@@ -95,7 +98,7 @@ PROMPTS = {
 }
 OUT = {'prepare': 'prepared.png', 'base': 'base.png', 'upscale': 'base_2x.png', 'body': 'body.psd',
        'headcrop': 'head.png', 'head': 'head.psd', 'mouth': 'mouth.png', 'smile': 'smile.png', 'ears': 'ears.png',
-       'earsplit': 'ears.psd', 'rig': 'bundle.json'}
+       'earsplit': 'ears.psd', 'outfits': 'outfits.done.json', 'rig': 'bundle.json'}
 
 
 class Job:
@@ -296,6 +299,55 @@ def step_earsplit(job):
                           job.f('st_ears'))
 
 
+def step_outfits(job):
+    """Every outfit that is not made yet for this base picture: dress (GPT), line up, split. An outfit that fails
+    keeps its error in its state.json and is left out of the model."""
+    import outfit as O
+    base = job.f('base.png')
+    stamp = os.path.getmtime(base)
+    items = O.listing(job.dir)
+    made, failed = [], []
+    for o in items:
+        oid, name = o['id'], o.get('name') or o['id']
+        d = O.folder(job.dir, oid)
+        st = O.state(job.dir, oid)
+        f = lambda n: os.path.join(d, n)
+        if st.get('base') != stamp:                 # a new base picture: everything of this outfit again
+            for n in ('dressed.png', 'outfit.png', 'outfit.psd'):
+                if os.path.exists(f(n)):
+                    os.remove(f(n))
+        elif st.get('status') == 'done' and os.path.exists(f('outfit.psd')):
+            made.append(oid)
+            continue
+        try:
+            cloth = O.cloth_file(job.dir, oid)
+            if not cloth:
+                raise RuntimeError('옷 그림이 없습니다')
+            O.set_state(job.dir, oid, status='running', error=None, base=stamp)
+            if not os.path.exists(f('dressed.png')):
+                job.set('outfits', progress=f'{name}: 옷 입히는 그림 (GPT)', percent=None)
+                O.dress(base, cloth, f('dressed.png'))
+            warp, miss = O.align(base, f('dressed.png'), f('outfit.png'))
+            O.set_state(job.dir, oid, warp=warp, miss=miss)
+            if miss > O.MAX_MISS:
+                raise RuntimeError(f'GPT가 얼굴·자세까지 바꿔 그렸습니다 (차이 {miss:.2f}). 다시 돌리거나 다른 옷 그림을 써 주세요')
+            job.set('outfits', progress=f'{name}: 파츠 나누기', percent=None)
+            run_seethrough(f('outfit.png'), f('outfit.psd'),
+                           lambda **kw: job.set('outfits', progress=f'{name}: ' + str(kw.get('progress') or '파츠 나누기'),
+                                                percent=kw.get('percent')), f('st'))
+            O.set_state(job.dir, oid, status='done', error=None)
+            made.append(oid)
+        except Exception as err:  # noqa: BLE001 - the other outfits go on
+            traceback.print_exc()
+            O.set_state(job.dir, oid, status='error', error=str(err)[-300:])
+            failed.append(oid)
+    json.dump({'made': made, 'failed': failed}, open(job.f(OUT['outfits']), 'w'))
+    job.set('outfits', progress=None, percent=None)
+    if items and not made:
+        raise RuntimeError('의상을 하나도 만들지 못했습니다 (의상 목록의 오류 참고)')
+    return {'made': len(made), 'failed': len(failed)}
+
+
 def options(job):
     try:
         return json.load(open(job.f('options.json'), encoding='utf-8'))
@@ -335,10 +387,17 @@ def step_rig(job):
     opts = options(job)
     if not ear_cover(job)['cover']:                 # the picture's own hair over the ears
         have = lambda n, have=have: None if n in ('ears.png', 'ears.psd') else have(n)
+    import outfit as O
+    outfits = []
+    for o in O.listing(job.dir):
+        d = O.folder(job.dir, o['id'])
+        if O.state(job.dir, o['id']).get('status') == 'done' and os.path.exists(os.path.join(d, 'outfit.psd')):
+            outfits.append(dict(name=o['id'], label=o.get('name') or o['id'], psd=os.path.join(d, 'outfit.psd'),
+                                png=os.path.join(d, 'outfit.png')))
     m, info = compose(job.f('body.psd'), job.f('base_2x.png'), job.f('head.psd'), box, job.f('head.png'), out,
                       have('mouth.png'), have('smile.png'), ears=opts.get('ears', True), ears_covered=have('ears.png'),
                       ears_split=have('ears.psd'),
-                      extras=opts.get('extras') or [])
+                      extras=opts.get('extras') or [], outfits=outfits)
     json.dump({'bundle': f'bundles/{job.id}/model.json', 'parts': len(m['parts'])},
               open(job.f('bundle.json'), 'w'))
     try:                                            # layer previews for the dashboards (layer_preview.py)
@@ -348,7 +407,7 @@ def step_rig(job):
         traceback.print_exc()
     return {'parts': len(m['parts']), 'face_scale': round(info['k'], 3),
             'expressions': len(m.get('expressions', [])), 'motions': len(m.get('motions', [])),
-            'arms': bool(m.get('arms'))}
+            'arms': bool(m.get('arms')), 'outfits': len(m.get('outfits') or [])}
 
 
 def main():
@@ -403,6 +462,15 @@ def main():
                 job.set('earsplit', why=why)
             else:
                 job.set('earsplit', why=why)
+        # the outfits (one GPU job at a time: after the head's splits); the model is made without the failed ones
+        if ok:
+            import outfit as O
+            if O.listing(job.dir):
+                if job.st['steps']['outfits'].get('status') == 'done':
+                    job.st['steps']['outfits']['status'] = 'waiting'   # an outfit added or removed since
+                job.run('outfits', lambda: step_outfits(job))
+            else:
+                job.set('outfits', status='skipped', error=None, why='의상 없음')
         ok = ok and job.run('rig', lambda: step_rig(job))
     job.top(state='done' if ok else 'error', pid=None)
 

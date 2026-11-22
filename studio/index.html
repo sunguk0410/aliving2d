@@ -249,7 +249,7 @@
   let jobs = [], cfg = {};
   let [sel, mode] = (location.hash.slice(1) || '').split('/');
   sel = sel || null; mode = mode || 'model';
-  let picSel = 0, showSteps = false;           // a finished model hides its steps unless asked ('단계')
+  let picSel = 0, showSteps = false;           // a finished model hides the side panel unless asked: 'steps' (단계) / 'outfits' (의상)
   const memo = {};                               // what is drawn now: a refresh (every 3 s) redraws only what changed
   const go = (id, m) => {
     if (id !== sel || (m && m !== mode)) { memo.insp = memo.parts = memo.pics = memo.bar = memo.model = memo.making = null; }
@@ -308,7 +308,7 @@
   // ---------- top bar: the job | what the stage shows | what you can do with it ----------
   function renderBar(j) {
     const all = stepsOf(j), nDone = all.filter(k => fin(j.steps[k])).length;
-    const k = JSON.stringify([j.id, j.name, j.state, nDone, mode, ready(j), showSteps]);
+    const k = JSON.stringify([j.id, j.name, j.state, nDone, mode, ready(j), showSteps, (j.outfits || []).length]);
     if (memo.bar === k) return;
     memo.bar = k;
     const [stTxt, stCls] = STATE[j.state] || [j.state, ''];
@@ -332,9 +332,15 @@
       acts.append(s);
     }
     if (ready(j) && !running(j) && mode === 'model') {
-      const t = el('button', 'btn' + (showSteps ? ' on' : ''), '단계'); t.title = '만든 단계 보기 · 여기부터 다시';
-      t.onclick = () => { showSteps = !showSteps; memo.bar = memo.insp = null; render(); };
+      const t = el('button', 'btn' + (showSteps === 'steps' ? ' on' : ''), '단계'); t.title = '만든 단계 보기 · 여기부터 다시';
+      t.onclick = () => { showSteps = showSteps === 'steps' ? false : 'steps'; memo.bar = memo.insp = null; render(); };
       acts.append(t);
+    }
+    if (mode === 'model') {
+      const n = (j.outfits || []).length, o = el('button', 'btn' + (showSteps === 'outfits' ? ' on' : ''), n ? `의상 ${n}` : '의상');
+      o.title = '상의 갈아입히기: 옷 사진이나 그림을 넣으면 그 옷을 입은 모습으로 파츠를 만들어 모델에 넣습니다';
+      o.onclick = () => { showSteps = showSteps === 'outfits' ? false : 'outfits'; memo.bar = memo.insp = null; render(); };
+      acts.append(o);
     }
     if (ready(j)) {
       const x = el('a', 'btn primary', '내보내기 ⤓'); x.href = `/api/v2/jobs/${j.id}/export`;
@@ -397,9 +403,10 @@
   }
 
   function inspModel(j) {
-    const k = JSON.stringify([j.id, j.state, j.options, stepsOf(j).map(x => [j.steps[x].status, j.steps[x].percent, j.steps[x].progress, j.steps[x].error]), running(j) ? Math.floor(Date.now() / 3000) : 0]);
+    const k = JSON.stringify([j.id, j.state, j.options, showSteps, j.outfits, stepsOf(j).map(x => [j.steps[x].status, j.steps[x].percent, j.steps[x].progress, j.steps[x].error]), running(j) ? Math.floor(Date.now() / 3000) : 0]);
     if (memo.insp === k) return;
     memo.insp = k;
+    if (showSteps === 'outfits') return inspOutfits(j);
     $('inspHead').innerHTML = '<h2>만들기</h2><p>단계에 마우스를 올리면 그 단계부터 다시 돌릴 수 있습니다.</p>';
     const steps = el('ul', 'steps');
     for (const key of stepsOf(j)) {
@@ -423,6 +430,52 @@
     }
     const sec1 = el('div', 'sec'); sec1.append(el('h3', null, '단계'), steps);
     $('inspBody').replaceChildren(sec1);
+  }
+
+  // ---------- 의상: tops the model can wear (py/outfit.py). A picture of the garment -> GPT dresses the base picture,
+  // see-through splits it, the rig swaps the top's layers; the viewer / player cross-fade them ----------
+  const ST_KO = { waiting: '대기', running: '만드는 중', done: '완료', error: '실패' };
+  function inspOutfits(j) {
+    $('inspHead').innerHTML = '<h2>의상</h2><p>옷 사진이나 그림을 넣으면 캐릭터가 그 상의를 입은 모습을 GPT가 그리고, 파츠를 나눠 모델에 넣습니다. 한 벌에 약 20분. 바꾸기는 모델 보기의 👕 버튼, 캡슐에서는 <code>setOutfit(name)</code>.</p>';
+    const list = el('ul', 'rows'), items = j.outfits || [];
+    if (!items.length) list.append(el('li', 'gh', '아직 의상이 없습니다'));
+    items.forEach((o, i) => {
+      const li = el('li', 'rw'), ti = el('div', 'ti'), img = el('img'), info = el('div'), act = el('div');
+      img.src = `../work/${j.id}/${o.picture || o.file}?v=${o.status}`; img.alt = ''; ti.append(img);
+      info.append(el('div', 'nm', o.name), el('div', 'k', (ST_KO[o.status] || o.status) + ' · ' + o.id));
+      if (o.error) { const e = el('div', 'k', o.error); e.style.color = 'var(--bad)'; e.style.whiteSpace = 'normal'; info.append(e); }
+      li.onclick = () => {
+        const pics = items.flatMap(x => [{ src: `../work/${j.id}/${x.file}`, name: x.name, sub: '넣은 옷 그림', id: x.id }]
+          .concat(x.picture ? [{ src: `../work/${j.id}/${x.picture}?v=${x.status}`, name: x.name, sub: '입힌 그림 (GPT, 원화에 맞춤)', id: x.id }] : []));
+        const at = pics.findIndex(p => p.id === o.id);
+        openLb(pics, Math.max(0, at + (o.picture ? 1 : 0)));
+      };
+      const btn = (t, title, fn) => { const b = el('button', 'redo', t); b.title = title; b.style.opacity = 1; b.onclick = e => { e.stopPropagation(); fn(); }; act.append(b); };
+      if (o.status === 'done' || o.status === 'error') btn('↻', '이 의상을 다시 그리고 나누기', () => outfitPost(j, `${o.id}/retry`, null, `'${o.name}'을(를) 다시 만들까요? 약 20분 걸립니다.`));
+      btn('✕', '이 의상 지우기', () => outfitPost(j, `${o.id}/delete`, null, `'${o.name}'을(를) 지울까요?`));
+      li.append(ti, info, act); list.append(li);
+    });
+    const add = el('button', 'btn primary', '+ 옷 그림 넣기'); add.style.margin = '12px 18px';
+    const inp = el('input'); Object.assign(inp, { type: 'file', accept: 'image/png,image/jpeg,image/webp', hidden: true });
+    add.onclick = () => inp.click();
+    inp.onchange = () => {
+      const f = inp.files[0]; if (!f) return;
+      const name = prompt('의상 이름', f.name.replace(/\.[^.]+$/, '')); if (name === null) return;
+      outfitPost(j, '', f, null, name);
+    };
+    const sec = el('div', 'sec'); sec.append(list, add, inp);
+    if (running(j)) sec.append(el('p', 'meta', '만드는 중에 넣은 의상은 이번 작업의 의상 단계에서 같이 만듭니다.'));
+    $('inspBody').replaceChildren(sec);
+  }
+
+  async function outfitPost(j, path, file, ask, name) {
+    if (ask && !confirm(ask)) return;
+    const r = await fetch(`/api/v2/jobs/${j.id}/outfits${path ? '/' + path : ''}`, { method: 'POST', body: file || '',
+      headers: name ? { 'X-Name': encodeURIComponent(name) } : {} });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { toast(d.error || '의상을 바꾸지 못했습니다'); return; }
+    j.outfits = d.outfits; memo.insp = memo.bar = null;
+    setTimeout(refresh, 500);
   }
 
   // the hair over the ears: from the picture drawn with the ears covered (GPT) or the picture's own hair.

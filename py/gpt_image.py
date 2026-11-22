@@ -18,7 +18,8 @@ import redraw  # noqa: E402
 
 def edit(image_bytes, prompt, size='1024x1024', n=1, quality='high', deadline=300, tries=3):
     """Image edit with a hard time limit per attempt (a stalled connection can trickle forever under urllib's
-    per-read timeout) and a few retries."""
+    per-read timeout) and a few retries. image_bytes: one picture, or a list of pictures (the first is edited, the
+    others are references the prompt names)."""
     import threading
     last = None
     for attempt in range(tries):
@@ -44,11 +45,12 @@ def edit(image_bytes, prompt, size='1024x1024', n=1, quality='high', deadline=30
 
 def _edit_once(image_bytes, prompt, size, n, quality):
     key = redraw._key()
-    mime = redraw.mime_of(image_bytes)
+    pics = image_bytes if isinstance(image_bytes, (list, tuple)) else [image_bytes]
     body = json.dumps({
         'model': redraw.MODEL, 'prompt': prompt, 'size': size, 'quality': quality, 'background': 'opaque',
         'output_format': 'png', 'n': n,
-        'images': [{'image_url': 'data:%s;base64,%s' % (mime, base64.b64encode(image_bytes).decode('ascii'))}],
+        'images': [{'image_url': 'data:%s;base64,%s' % (redraw.mime_of(b), base64.b64encode(b).decode('ascii'))}
+                   for b in pics],
     }).encode('utf-8')
     req = urllib.request.Request(redraw.ENDPOINT, data=body, method='POST',
                                  headers={'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json'})

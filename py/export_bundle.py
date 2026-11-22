@@ -15,6 +15,8 @@ model.json
     bones   [{arm, joint: 'el' | 'sh', w: [per control point]}]  rotations about the arm's joints (arm_rig.py),
             elbow first then shoulder, angles from the arm IK of arm<s>X / arm<s>Y
   arms    {L|R: {S, E, W: [x, y], out}}  rest joints of each arm (engine.js solveArm)
+  outfits [{name, label, param}]  the tops the model can wear (outfit.py): the hidden parameter `param` is that
+          outfit's weight 0..1 (the default clothes: outfit_default = 1); the player cross-fades them
   expressions  [{name, label, file, params}]  parameter values over the defaults (face_expr.py), also written
                as expressions/<name>.exp3.json
   motions      [{name, label, group, file, duration, loop, curves: {param: [[t, v], ...]}}]  (motions.py), also
@@ -45,7 +47,7 @@ def part_spec(name, rgba, warp, keys, opacity=None, group=None, clip=None, mask_
                 mask_only=mask_only, xf=xf, bones=bones)
 
 
-def write(specs, canvas, out, params=PARAMS, physics=None, arms=None, extras=('presets',)):
+def write(specs, canvas, out, params=PARAMS, physics=None, arms=None, extras=('presets',), outfits=None):
     """physics: hair pendulums (hair_rig.py); their output parameters are added as hidden parameters.
     Parameters no part, physics entry or arm uses are left out (no slider that does nothing).
     Expressions: the user's own (expressions.user.json, saved from the viewer) and, with 'presets' in extras,
@@ -92,6 +94,8 @@ def write(specs, canvas, out, params=PARAMS, physics=None, arms=None, extras=('p
     model = dict(version=2, canvas=[canvas[1], canvas[0]], params=params, parts=parts, physics=physics)
     if arms:
         model['arms'] = arms
+    if outfits:
+        model['outfits'] = outfits
     # expressions (face_expr.py): in model.json for the viewer, and one Live2D-style .exp3.json per expression
     # for the CAPSULE contract ({name, file})
     from face_expr import EXPRESSIONS, VOWELS

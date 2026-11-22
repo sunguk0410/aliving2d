@@ -63,6 +63,7 @@
 <aside>
   <h1>Aliving2D 모델 보기</h1>
   <div class="quiet" id="name"></div>
+  <div id="outfits" class="exprs" hidden></div>
   <div id="exprs" class="exprs"></div>
   <div class="exprs" id="saveBox">
     <input id="exprName" placeholder="이름 (smile)" size="9" aria-label="표정 이름 (영문)">
@@ -258,6 +259,28 @@
     b.onclick = () => playMotion(mo, b);
     motionBox.append(b);
   }
+  // outfits (py/outfit.py): one weight parameter per top, cross-faded over 0.6 s (same as engine/player.js)
+  let fit = null;
+  const outfitBox = document.getElementById('outfits'), outfitList = m.json.outfits || [];
+  const setOutfit = (o, btn) => {
+    fit = { to: o.param, start: performance.now(), from: Object.fromEntries(outfitList.map(x => [x.param, m.params[x.param] ?? 0])) };
+    for (const b of outfitBox.children) b.setAttribute('aria-pressed', String(b === btn));
+  };
+  const fitFrame = now => {
+    if (!fit) return;
+    const u = Math.min(1, (now - fit.start) / 600), e = u * u * (3 - 2 * u);
+    for (const [id, from] of Object.entries(fit.from)) m.set(id, from + ((id === fit.to ? 1 : 0) - from) * e);
+    if (u >= 1) fit = null;
+  };
+  for (const o of outfitList) {
+    const b = document.createElement('button');
+    b.textContent = '👕 ' + o.label; b.title = o.name;
+    b.setAttribute('aria-pressed', String(o.name === 'default'));
+    b.onclick = () => setOutfit(o, b);
+    outfitBox.append(b);
+  }
+  outfitBox.hidden = !outfitList.length;
+  if (q.get('outfit')) { const i = outfitList.findIndex(o => o.name === q.get('outfit') || o.label === q.get('outfit')); if (i >= 0) { setOutfit(outfitList[i], outfitBox.children[i]); fit.start = -1e9; } }
   // a i u e o (model.json vowels, face_expr.py VOWELS): a short sequence built as a motion
   if (m.json.vowels) {
     const b = document.createElement('button');
@@ -497,6 +520,7 @@
     document.getElementById('zv').textContent = zoom.toFixed(2);
     idleFrame(now);
     motionFrame(now);
+    fitFrame(now);
     m.step(Math.min(0.05, (now - (window._last || now)) / 1000)); window._last = now;
     m.setView(zoom, cx, cy);
     m.draw();

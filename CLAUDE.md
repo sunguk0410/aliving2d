@@ -34,8 +34,9 @@
 | `py/body_rig.py` | 고개 기울이기 `angleZ`(목 위 축), 몸 `bodyX/bodyY/bodyZ`, 숨쉬기 `breath`: 허리(하의 맨 위)를 축으로 위치만 보고 키폼, 목 위는 통째로(머리는 몸에 실림) |
 | `py/arm_rig.py` | 팔: `handwear`를 좌우 팔로, 중심선 따라 어깨·팔꿈치(43%)·손목(80%), 회전 디포머 가중치(어깨 → 팔꿈치). `armLX/armLY/armRX/armRY` = 손목 위치(팔 길이 단위, `engine/tracking.js`와 같은 값) → 엔진 IK(`solveArm`), 손목 `handL/handR`(손은 아래팔 회전의 35%를 되돌려 늘어짐) |
 | `py/cloth_rig.py` | 옷·손 물리: 치마 `swaySkirt`(허리띠 고정, 밑단 흔들림, 몸 Z/X/Y로 진자), 손 늦게 따라오기 `handLag<s>`(엔진이 손목 각도에 더함) |
+| `py/outfit.py` | 의상(상의) 교체: 사용자가 넣은 옷 그림 → GPT가 원화의 캐릭터에게 입힘(그림 두 장, 같은 자세) → 원화에 맞춤(머리 쪽 아핀, 머리 차이 `MAX_MISS` 넘으면 실패) → see-through → `SWAP`(상의·팔·넥웨어·목) 레이어만 바꿔 끼움. 움직임은 기본 몸과 같은 규칙(위치 기반). 의상마다 숨은 파라미터 `outfit_<id>`(기본 옷 `outfit_default`), 같은 이름 레이어는 섞기 그룹 → 두 의상이 합 1로 교차. 작업 폴더 `outfits.json` + `outfits/<id>/`(cloth·dressed·outfit.png·outfit.psd·state.json). 대시보드 위 막대 '의상' |
 | `py/compose.py` | 계획 B 합치기: 상반신 PSD(몸) + 머리 크롭 PSD(얼굴, 고해상도) → 한 모델 |
-| `py/pipeline.py` | 명령 하나 파이프라인: 다듬기 → GPT 상반신 원화 → 업스케일 → 몸 see-through → 머리 크롭 → 얼굴 see-through(+입·웃는 눈·귀 덮은 머리 GPT) → 귀 덮은 머리 see-through → 리깅. `--from <단계>` |
+| `py/pipeline.py` | 명령 하나 파이프라인: 다듬기 → GPT 상반신 원화 → 업스케일 → 몸 see-through → 머리 크롭 → 얼굴 see-through(+입·웃는 눈·귀 덮은 머리 GPT) → 귀 덮은 머리 see-through → 의상(GPT 입히기 + see-through, `outfit.py`) → 리깅. `--from <단계>` |
 | `py/render_bundle.py` | 묶음을 Python으로 그려 보기(엔진과 같은 규칙). `--sheet`로 주요 자세 한 장 |
 | `studio/index.html` | 대시보드(`/`, 어두운 스튜디오 테마): 왼쪽 작업 레일(+ 새 그림, 아무 데나 끌어 놓기), 위 막대(이름 눌러 바꾸기, 상태, **모델·파츠·그림** 전환, 내보내기), 가운데 무대, 오른쪽 패널(모델: 만드는 동안만 단계·여기부터 다시, 완성 뒤엔 위 막대 '단계'로 / 파츠: 레이어 목록·숨기기 / 그림: 목록). 파츠 무대는 얼굴·귀 덮은 머리·몸 레이어 3D 펼치기와 모델 파츠 카드, 누르면 크게(−/+·휠·끌기·←→). 주소 `#작업/모드` |
 | `py/export_capsule.py` | 캡슐용 내보내기 zip: `model/`(묶음) + `engine/`(engine.js·player.js·반응표) + `index.html`(재생 페이지) + README. 대시보드 '캡슐용 내보내기' = `GET /api/v2/jobs/<id>/export` |
@@ -43,7 +44,7 @@
 | `py/gpt_image.py` | OpenAI 이미지 편집(키·모델은 `seethrough/redraw.py`) |
 | `py/upscale.py` | Real-ESRGAN anime 6B (패키지 없이 직접 정의, 가중치 `.local/models/`) |
 | `engine/engine.js` | 브라우저 엔진(WebGL2): 키폼, 불투명도, 섞기 그룹, 클립 마스크, 마스크 전용 파츠, 머리카락 진자 물리(`step`), 팔 회전 디포머 + IK(`model.ARMS`는 tracking.js용) |
-| `engine/player.js` | **캡슐용 플레이어**(UI 없음): `CapsuleV2Player.create(canvas, modelJsonUrl, {reactions})` → 혼자 숨쉬기·깜빡임·대기 모션·두리번, `react(trigger, intensity)`, `setExpression`, `playMotion`, `talk(ms)`, `track({ParamAngleX…})`(카메라 값, Live2D ID), `trackArms`, `lookAt`. 층 순서는 뷰어와 같음. 시험 페이지 `player/` (`?react=GREETING`) |
+| `engine/player.js` | **캡슐용 플레이어**(UI 없음): `CapsuleV2Player.create(canvas, modelJsonUrl, {reactions})` → 혼자 숨쉬기·깜빡임·대기 모션·두리번, `react(trigger, intensity)`, `setExpression`, `playMotion`, `talk(ms)`, `setOutfit(name)`(의상, 0.6초 교차), `track({ParamAngleX…})`(카메라 값, Live2D ID), `trackArms`, `lookAt`. 층 순서는 뷰어와 같음. 시험 페이지 `player/` (`?react=GREETING`) |
 | `viewer/index.html` | 뷰어: 표정·모션 버튼, 대기 모션 상시(더하기, `?idle=0`), 아이우에오, 반응 시험, 슬라이더, 마우스 따라 보기, 자동 고개 돌리기, 자동 깜빡임(표정의 눈 뜸에 곱함), 숨쉬기, 손 흔들기, **카메라로 따라 하기**(FaceMesh → `lib/face-features.js`, Hands → `engine/tracking.js` → 팔). 그림 위 확대 −/+·화살표 이동(휠·끌기·키보드도), 시선 따라 보기는 눈은 끝까지·고개는 `?head=`(기본 0.6)만큼. 주소 옵션 `?expr=`, `?motion=`, `?set=id:값,…`, `?blink=0`, `?breath=0` |
 | `bundles/` | 묶음 (캐릭터 그림이라 git 제외) |
 | `serve.py` | `npm start` 로컬 서버. `/` → `/studio/`(대시보드), `/api/v2/jobs`. see-through 설치·자동 실행(`seethrough/manager.py`) |
@@ -88,6 +89,7 @@ python py/gpt_image.py <그림> <출력> --prompt-file <프롬프트> [--size 10
 - [x] 깜빡임: 위 속눈썹에 붙은 '쌍꺼풀' 조각은 속눈썹으로(`crease_apart`), 눈꺼풀 피부는 가닥 지운 피부(`clean_skin`); 아·이·우·에·오(입 너비)
 - [x] 웃는 눈: 변형 눈꺼풀이 만나는 선을 GPT ^ ^ 그림의 아치 아랫선에 맞춤(`drawn_eyes.fit_smile_line`, 겹선 방지)
 - [x] 캡슐 플레이어 `engine/player.js` (반응표 v2, 카메라 값 Live2D ID)
+- [x] 의상(상의) 교체: 옷 그림 → GPT 입히기 → see-through → 레이어 바꿔 끼우기, 뷰어 👕 버튼·`player.setOutfit`
 - [ ] v2용 업로드 화면, 캡슐 연동(플레이어, 카메라 추적, 반응표)
 
 ## 캡슐 연동 메모

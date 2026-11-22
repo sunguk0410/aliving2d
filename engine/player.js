@@ -9,6 +9,7 @@
  *   p.track({ ParamAngleX: 12, ParamEyeLOpen: 0.8, ... })   // camera values, Live2D IDs or v2 IDs, every frame
  *   p.trackArms({ armLX, armLY, armRX, armRY })              // engine/tracking.js armParams(p.model, rel)
  *   p.lookAt(x, y)                        // -1..1, when there is no camera (mouse, idle wandering)
+ *   p.outfits; p.setOutfit('o1a2b3')       // the tops the model can wear (model.json outfits), cross-faded
  *   p.destroy();
  *
  * Layers each frame, later ones win: tracking / lookAt → breathing → expression (eased 0.3 s; blink multiplies the
@@ -53,6 +54,7 @@
       this.look = { x: 0, y: 0 }; this.lookSet = -1e9; this.wander = { x: 0, y: 0, next: 0 };
       this.nextBlink = 0; this.blinkStart = -1;
       this.timers = []; this.t0 = performance.now(); this.last = this.t0;
+      this.outfit = (json.outfits || []).length ? 'default' : null; this.fit = null;
       this.running = true;
       this.onReaction = null;
       const tick = now => { if (!this.running) return; this.frame(now); this.raf = requestAnimationFrame(tick); };
@@ -62,6 +64,18 @@
     has(id) { return id in this.model.params || !!(root.CapsuleV2 && root.CapsuleV2.LIVE2D[id]); }
     get expressions() { return (this.model.json.expressions || []).map(e => e.name); }
     get motions() { return (this.model.json.motions || []).map(m => m.name); }
+    get outfits() { return (this.model.json.outfits || []).map(o => ({ name: o.name, label: o.label })); }
+
+    /** wear another top (model.json outfits: 'default' = the picture's own), cross-faded over ms */
+    setOutfit(name, ms = 600) {
+      const list = this.model.json.outfits || [], o = list.find(x => x.name === name);
+      if (!o) return false;
+      const P = this.model.params;
+      this.fit = { to: o.param, start: performance.now(), ms: Math.max(1, ms),
+        from: Object.fromEntries(list.filter(x => x.param in P).map(x => [x.param, P[x.param]])) };
+      this.outfit = name;
+      return true;
+    }
 
     setExpression(name) {
       const e = (this.model.json.expressions || []).find(x => x.name === name);
@@ -214,7 +228,13 @@
           }
         }
       }
-      // 6. physics, draw
+      // 6. the outfit cross-fade (the weights of the two outfits sum to 1 all the way)
+      if (this.fit) {
+        const u = Math.min(1, (now - this.fit.start) / this.fit.ms), e = ease(u);
+        for (const [id, from] of Object.entries(this.fit.from)) m.set(id, from + ((id === this.fit.to ? 1 : 0) - from) * e);
+        if (u >= 1) this.fit = null;
+      }
+      // 7. physics, draw
       m.step(Math.min(0.05, (now - this.last) / 1000)); this.last = now;
       if (this.view) m.setView(...this.view);
       m.draw();
