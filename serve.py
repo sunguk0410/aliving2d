@@ -50,6 +50,15 @@ def pid_alive(pid):
         return False
 
 
+def kill_job(pid):
+    """Stop a pipeline this server started (v2_start) and everything it started."""
+    if pid and pid_alive(pid):
+        if os.name == 'nt':
+            subprocess.run(['taskkill', '/PID', str(int(pid)), '/T', '/F'], capture_output=True)
+        else:
+            os.kill(int(pid), 9)
+
+
 def v2_jobs():
     out = []
     if WORK.is_dir():
@@ -406,19 +415,38 @@ class Handler(SimpleHTTPRequestHandler):
             if not f.is_file():
                 return self._json({'error': '작업이 없습니다'}, 404)
             st = json.loads(f.read_text(encoding='utf-8'))
-            pid = st.get('pid')
-            if pid and pid_alive(pid):
-                # the pipeline was started by this server (v2_start); stop it and what it started
-                if os.name == 'nt':
-                    subprocess.run(['taskkill', '/PID', str(int(pid)), '/T', '/F'], capture_output=True)
-                else:
-                    os.kill(int(pid), 9)
+            kill_job(st.get('pid'))
             st['state'], st['pid'] = 'error', None
             for s in (st.get('steps') or {}).values():
                 if s.get('status') == 'running':
                     s['status'], s['error'] = 'error', '멈춤 버튼으로 멈췄습니다'
             f.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding='utf-8')
             return self._json({'stopped': True})
+        m = re.fullmatch(r'/api/v2/jobs/([A-Za-z0-9_-]{1,40})/delete', path)
+        if m and JOB_ID.fullmatch(m.group(1)):
+            # the job's folder (work/<id>) and its model (bundles/<id>); a running pipeline is stopped first
+            import shutil as _sh
+            d = WORK / m.group(1)
+            f = d / 'status.json'
+            if not f.is_file():
+                return self._json({'error': '작업이 없습니다'}, 404)
+            try:
+                kill_job(json.loads(f.read_text(encoding='utf-8')).get('pid'))
+            except (OSError, ValueError):
+                pass
+            left = []
+            for p in (d, Path(ROOT) / 'bundles' / m.group(1)):
+                for _ in range(5):              # Windows: files the killed processes held are freed a moment later
+                    if not p.exists():
+                        break
+                    _sh.rmtree(p, ignore_errors=True)
+                    if p.exists():
+                        _time.sleep(0.4)
+                if p.exists():
+                    left.append(p.name)
+            if left:
+                return self._json({'error': '일부 파일을 지우지 못했습니다 (다른 프로그램이 쓰는 중)'}, 500)
+            return self._json({'deleted': True})
         return self._json({'error': 'not found'}, 404)
 
     def _outfit_post(self, d, oid, action):

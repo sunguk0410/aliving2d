@@ -347,6 +347,17 @@
       x.title = '캡슐용 zip: model.json · 파츠 · 표정 · 모션 + engine.js · player.js + 재생 페이지 (Live2D SDK 없이 재생)';
       acts.append(x);
     }
+    const del = el('button', 'btn danger', '삭제');
+    del.title = '이 작업과 만든 모델을 지웁니다 (되돌릴 수 없음)';
+    del.onclick = async () => {
+      if (!confirm(`'${j.name || j.id}' 작업을 지울까요?${running(j) ? ' 진행 중인 작업은 멈춘 뒤 지웁니다.' : ''}\n그림·파츠·모델이 모두 지워지고 되돌릴 수 없습니다.`)) return;
+      del.disabled = true;
+      const r = await fetch(`/api/v2/jobs/${j.id}/delete`, { method: 'POST' });
+      if (!r.ok) toast((await r.json().catch(() => ({}))).error || '지우지 못했습니다');
+      else { sel = null; history.replaceState(null, '', '#'); }
+      refresh();
+    };
+    acts.append(del);
     $('bar').replaceChildren(title, seg, acts);
   }
 
