@@ -29,9 +29,16 @@ def picture_on_canvas(path, size, like=None):
     return np.asarray(canvas).astype(np.float32) / 255.0
 
 
-def paint_from_source(rig, picture, order_rank=None, edge=2, max_diff=None, keep=None, skip=()):
+FUSED = (('topwear', 'handwear'),)   # parts that never move against each other (no arm rig): one drawing
+
+
+def paint_from_source(rig, picture, order_rank=None, edge=2, max_diff=None, keep=None, skip=(), fuse=()):
     """keep: pixels never to repaint (where a layer was left out: the picture still shows that layer there).
-    skip: parts never repainted (taken from another picture's split, already in that picture's colours)."""
+    skip: parts never repainted (taken from another picture's split, already in that picture's colours).
+    fuse: groups of part names that move as one (FUSED when the arms are not rigged): where they meet is not an
+    edge - see-through's own outline of the part on top (an arm drawn wide over the torso) would stay there as a
+    line the picture does not have - so the picture's colour goes right across, into the soft rim of the part on
+    top too."""
     H, W = rig.size
     src = picture_on_canvas(picture, (H, W))
     parts = list(rig.parts)
@@ -40,12 +47,18 @@ def paint_from_source(rig, picture, order_rank=None, edge=2, max_diff=None, keep
     owner = np.full((H, W), -1, np.int32)
     for i, p in enumerate(parts):
         owner[p.rgba[..., 3] > 0.9] = i
+    group = {p.name: g for g, names in enumerate(fuse) for p in parts if p.name in names}
+    fused = {g: np.isin(owner, [i for i, p in enumerate(parts) if group.get(p.name) == g]) for g in set(group.values())}
     changed = {}
     for i, p in enumerate(parts):
         m = owner == i
         if m.sum() < 20 or p.name in skip:
             continue
-        m = ndi.binary_erosion(m, iterations=edge)       # keep away from where layers meet
+        if p.name in group:                               # meets its own group: no edge there
+            together = fused[group[p.name]]
+            m = ndi.binary_erosion(together, iterations=edge) & (m | ((p.rgba[..., 3] > 0.02) & together))
+        else:
+            m = ndi.binary_erosion(m, iterations=edge)    # keep away from where layers meet
         if keep is not None:
             m &= ~ndi.binary_dilation(keep, iterations=2)
         if max_diff is not None:                          # optional: skip big colour jumps
@@ -161,3 +174,35 @@ def uncover(rig, picture, behind='neck', front=('topwear', 'neckwear'), margin=0
         f.rgba[..., 3] *= 1 - soft
         cut_total += int(cut.sum())
     return cut_total
+
+
+def clear_rim(rig, picture, front=('topwear', 'handwear'), behind='back hair', width=3, margin=0.04, behind_rig=None):
+    """A part's outline where the picture shows what lies behind it instead: see-through often puts hair that
+    falls over the edge of the clothes into the back hair, so the clothes' own outline - covered by that hair in
+    the picture - would be drawn over it in the model as a line. The rim there (`width` px from the part's edge,
+    which the repaint leaves alone) takes the picture's colour: the hair runs on over the edge, and the clothes
+    keep their shape (cutting the rim away only moves the edge, and its line, inward). behind_rig: the split the part behind
+    comes from in the model, when it is not this one (an outfit's clothes over the base picture's hair)."""
+    by = {p.name: p for p in rig.parts}
+    b = {p.name: p for p in (behind_rig or rig).parts}.get(behind)
+    if b is None:
+        return 0
+    src = picture_on_canvas(picture, rig.size)
+    d_b = np.linalg.norm(src - b.rgba[..., :3], axis=-1)
+    total = 0
+    for name in front:
+        f = by.get(name)
+        if f is None:
+            continue
+        a = f.rgba[..., 3]
+        rim = (a > 0.02) & ~ndi.binary_erosion(a > 0.5, iterations=width)
+        over = rim & (b.rgba[..., 3] > 0.5)
+        d_f = np.linalg.norm(src - f.rgba[..., :3], axis=-1)
+        cut = over & (d_b + margin < d_f)
+        if cut.sum() < 10:
+            continue
+        soft = np.clip(ndi.gaussian_filter(cut.astype(np.float32), 0.7) * 1.5, 0, 1) * rim
+        f.rgba = f.rgba.copy()
+        f.rgba[..., :3] = f.rgba[..., :3] * (1 - soft[..., None]) + src * soft[..., None]
+        total += int(cut.sum())
+    return total

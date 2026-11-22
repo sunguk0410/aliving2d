@@ -108,7 +108,10 @@ def compose(body_psd, base_png, head_psd, box, head_png, out, mouth_open=None, s
     from artisan import order_rank
     from source_paint import uncover
     uncover(body, base_png)
-    paint_from_source(body, base_png, order_rank)
+    from source_paint import FUSED, clear_rim
+    clear_rim(body, base_png)
+    fuse = FUSED if 'arms' not in extras else ()      # a rigged arm moves against the torso: their edge stays
+    paint_from_source(body, base_png, order_rank, fuse=fuse)
     from source_paint import shade_hidden
     shade_hidden(body, base_png, order_rank)
     from source_paint import clear_fringe
