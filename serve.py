@@ -56,6 +56,37 @@ def capsule():
     return capsule_upload
 
 
+def capsule_target(d):
+    """The mate this job's model goes on ({mateId, mateName}), chosen once: later uploads swap its model."""
+    try:
+        return json.loads((d / 'capsule_target.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+
+
+def capsule_attach(C, d, u, spec=None):
+    """Puts uploaded version u on the job's mate: the saved target, else spec = {mateId} (an existing mate) or
+    {mateName, oneLiner} (a new one), which then becomes the target. Sets u['mateId']."""
+    t = capsule_target(d)
+    if t.get('mateId'):
+        C.set_model(int(t['mateId']), u['modelId'])
+        u['mateId'], u['mateName'] = t['mateId'], t.get('mateName')
+        return u
+    spec = spec or {}
+    if spec.get('mateId'):
+        C.set_model(int(spec['mateId']), u['modelId'])
+        t = {'mateId': int(spec['mateId']), 'mateName': spec.get('mateName') or ''}
+    else:
+        nm = str(spec.get('mateName') or '').strip()
+        if not nm:
+            raise ValueError('메이트를 고르거나 새 메이트 이름을 넣어 주세요')
+        r = C.create_mate(nm, str(spec.get('oneLiner') or '').strip() or None, u['modelId'])
+        t = {'mateId': r.get('mateId'), 'mateName': nm}
+    (d / 'capsule_target.json').write_text(json.dumps(t, ensure_ascii=False), encoding='utf-8')
+    u['mateId'], u['mateName'] = t['mateId'], t['mateName']
+    return u
+
+
 def capsule_history(d):
     try:
         return json.loads((d / 'capsule.json').read_text(encoding='utf-8'))
@@ -213,7 +244,8 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json({'error': str(err)}, 502)
         m = re.fullmatch(r'/api/v2/jobs/([A-Za-z0-9_-]{1,40})/capsule', urlsplit(self.path).path)
         if m and JOB_ID.fullmatch(m.group(1)):       # what this job has uploaded so far
-            return self._json({'uploads': capsule_history(WORK / m.group(1)), 'capsule': capsule().info()})
+            return self._json({'uploads': capsule_history(WORK / m.group(1)), 'capsule': capsule().info(),
+                               'target': capsule_target(WORK / m.group(1))})
         m = re.fullmatch(r'/api/v2/jobs/([A-Za-z0-9_-]{1,40})/export', urlsplit(self.path).path)
         if m:                                       # the capsule zip (py/export_capsule.py)
             return self._export(m.group(1))
@@ -453,6 +485,10 @@ class Handler(SimpleHTTPRequestHandler):
         m = re.fullmatch(r'/api/v2/jobs/([A-Za-z0-9_-]{1,40})/capsule', path)
         if m and JOB_ID.fullmatch(m.group(1)):
             return self._capsule_upload(WORK / m.group(1), m.group(1))
+        m = re.fullmatch(r'/api/v2/jobs/([A-Za-z0-9_-]{1,40})/capsule/target', path)
+        if m and JOB_ID.fullmatch(m.group(1)):         # forget the job's mate (the next upload asks again)
+            (WORK / m.group(1) / 'capsule_target.json').unlink(missing_ok=True)
+            return self._json({'target': {}})
         m = re.fullmatch(r'/api/v2/jobs/([A-Za-z0-9_-]{1,40})/capsule/mate', path)
         if m and JOB_ID.fullmatch(m.group(1)):
             return self._capsule_mate(WORK / m.group(1))
@@ -529,6 +565,11 @@ class Handler(SimpleHTTPRequestHandler):
                 res['modelId'] = C.register(str(bundle), res['prefix'], scale=scale)['modelId']
             except Exception as err:  # noqa: BLE001 - the upload is done: keep its record whatever went wrong
                 res['registerError'] = f'{type(err).__name__}: {err}'
+        if res.get('modelId') and (capsule_target(d) or got.get('mate')):   # on the job's mate, by itself
+            try:
+                capsule_attach(C, d, res, got.get('mate'))
+            except Exception as err:  # noqa: BLE001 - shown on the dashboard
+                res['attachError'] = f'{err}'
         sql = C.sql(str(bundle), res['prefix'], scale=scale, title=f'{name} v{res["version"]} (작업 {job_id})')
         (d / 'capsule').mkdir(exist_ok=True)
         fn = f'{name}-v{res["version"]}.sql'
@@ -556,17 +597,10 @@ class Handler(SimpleHTTPRequestHandler):
             if not u.get('modelId'):
                 u['modelId'] = C.register(str(Path(ROOT) / 'bundles' / job_id), u['prefix'])['modelId']
                 u.pop('registerError', None)
-            if got.get('mateId'):
-                r = C.set_model(int(got['mateId']), u['modelId'])
-            else:
-                nm = str(got.get('mateName') or '').strip()
-                if not nm:
-                    return self._json({'error': '메이트 이름이나 id를 넣어 주세요'}, 400)
-                r = C.create_mate(nm, str(got.get('oneLiner') or '').strip() or None, u['modelId'])
+            capsule_attach(C, d, u, got)
         except Exception as err:  # noqa: BLE001 - shown on the dashboard
             (d / 'capsule.json').write_text(json.dumps(hist, ensure_ascii=False, indent=1), encoding='utf-8')
             return self._json({'error': str(err)}, 400)
-        u['mateId'] = r.get('mateId')
         (d / 'capsule.json').write_text(json.dumps(hist, ensure_ascii=False, indent=1), encoding='utf-8')
         return self._json(u)
 

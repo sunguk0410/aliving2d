@@ -505,14 +505,14 @@
 
   // ---------- 캡슐에 올리기 (py/capsule_upload.py): Supabase Storage <name>/v<n>/ + the SQL for the backend ----------
   async function inspCapsule(j) {
-    $('inspHead').innerHTML = '<h2>캡슐에 올리기</h2><p>모델 묶음(model.json · 파츠 · 표정 · 모션)을 Supabase 버킷 <code>live2d-model/&lt;이름&gt;/v&lt;번호&gt;/</code>에 올리고(덮어쓰지 않고 새 버전 폴더), 캡슐 백엔드의 관리용 API로 등록합니다. 그다음 메이트에 붙이면 앱에 나옵니다.</p>';
+    $('inspHead').innerHTML = '<h2>캡슐에 올리기</h2><p>모델 묶음(model.json · 파츠 · 표정 · 모션)을 Supabase 버킷 <code>live2d-model/&lt;이름&gt;/v&lt;번호&gt;/</code>에 올리고(덮어쓰지 않고 새 버전 폴더), 캡슐 백엔드에 등록하고 메이트에 붙입니다. 메이트는 처음 한 번만 고르고, 그 뒤로는 올리기만 하면 그 메이트의 모델이 새 버전으로 바뀝니다.</p>';
     const box = el('div', 'sec cap');
     $('inspBody').replaceChildren(box);
     const d = await getJson(`/api/v2/jobs/${j.id}/capsule`);
     if (showSteps !== 'capsule' || sel !== j.id) return;
     const c = (d && d.capsule) || cfg.capsule || {}, ups = (d && d.uploads) || [];
     // the backend's mates, to pick one (GET /internal/content/mates); none if the backend is older or not set
-    const mr = c.backend && c.backend.ready && ups.some(u => !u.mateId) ? await getJson('/api/capsule/mates') : null;
+    const mr = c.backend && c.backend.ready && !(d && d.target && d.target.mateId) ? await getJson('/api/capsule/mates') : null;
     const mateList = (mr && mr.mates) || null;
     if (showSteps !== 'capsule' || sel !== j.id) return;
     const field = (label, type, val, ph) => {
@@ -563,27 +563,76 @@
       const p = el('p', 'k'); p.textContent = `${b.api} · 토큰 ${b.hint}`; be.append(p);
       const ch = el('button', 'btn', '바꾸기'); ch.onclick = showBe; be.append(ch);
     } else showBe();
-    // the upload
+    // the upload. The job's model goes on one mate, chosen once (target): later uploads swap that mate's model
+    const target = (d && d.target) || {};
     const up = el('div', 'sec');
     up.append(el('h3', null, '올리기'));
     const guess = (ups[0] && ups[0].name) || folderName(j.name) || folderName(j.id);   // the model's name (the picture's file name until renamed)
     const [w3, nm] = field('폴더 이름 (영문 소문자·숫자·_·-)', 'text', guess, '예: malfoy');
-    const go = el('button', 'btn primary', '올리기 ⤒'); go.disabled = !c.ready;
+    up.append(w3);
+    // which mate: shown until it is chosen
+    let pick = null;
+    if (target.mateId) {
+      const p = el('p', 'k'); p.textContent = `메이트: ${target.mateName || ''} (#${target.mateId}) — 올리면 이 메이트의 모델이 새 버전으로 바뀝니다`;
+      const ch = el('button', 'btn', '다른 메이트로');
+      ch.onclick = async () => {
+        if (!confirm('이 작업의 메이트 지정을 지울까요? 다음에 올릴 때 다시 고릅니다 (이미 붙은 메이트는 그대로).')) return;
+        await fetch(`/api/v2/jobs/${j.id}/capsule/target`, { method: 'POST' }); memo.insp = null; inspCapsule(j);
+      };
+      up.append(p, ch);
+    } else if (c.backend && c.backend.ready) {
+      const wa = el('label', 'fld'); wa.append(el('span', null, '어느 메이트로 (처음 한 번만 고름)'));
+      const sel_ = el('select'); sel_.append(new Option('새 메이트로 만들기', ''));
+      for (const x of mateList || []) {
+        const tag = [x.modelFormat === 'ALIVING2D_V2' ? 'Aliving2D' : x.modelFormat || '모델 없음', x.modelPath, x.comingSoon ? '준비 중' : '', x.active ? '' : '비활성'].filter(Boolean).join(' · ');
+        sel_.append(new Option(`${x.name} (#${x.id}) — ${tag}`, x.id));
+      }
+      wa.append(sel_);
+      const [wb, mnm] = field('새 메이트 이름', 'text', j.name || '', '');
+      const [wc, mol] = field('새 메이트 한 줄 소개', 'text', '', '');
+      const sync = () => { wb.hidden = wc.hidden = !!sel_.value; }; sel_.onchange = sync; sync();
+      up.append(wa, wb, wc);
+      pick = () => {
+        if (sel_.value) { const x = (mateList || []).find(m => String(m.id) === sel_.value); return { mateId: Number(sel_.value), mateName: x ? x.name : '' }; }
+        if (!mnm.value.trim()) { toast('새 메이트 이름을 넣어 주세요'); return null; }
+        return { mateName: mnm.value.trim(), oneLiner: mol.value.trim() };
+      };
+    }
+    const go = el('button', 'btn primary', target.mateId ? '올리기 ⤒' : '올리고 메이트에 붙이기 ⤒'); go.disabled = !c.ready;
+    if (!(c.backend && c.backend.ready)) go.textContent = '올리기 ⤒';
     const st = el('p', 'hint');
     go.onclick = async () => {
       const name = nm.value.trim().toLowerCase();
       if (!/^[a-z0-9][a-z0-9_-]{0,39}$/.test(name)) { toast('폴더 이름은 영문 소문자·숫자·_·- 로'); return; }
-      if (!confirm(`Supabase 버킷 live2d-model 의 '${name}/' 아래 새 버전 폴더에 이 모델을 올릴까요?
-(공개 버킷: 주소를 아는 사람은 누구나 받을 수 있습니다)`)) return;
+      const mate = pick ? pick() : null;
+      if (pick && !mate) return;
+      const who = target.mateId ? `메이트 '${target.mateName || target.mateId}'의 모델이 새 버전으로 바뀝니다` : mate ? (mate.mateId ? `메이트 '${mate.mateName}'의 모델이 이 모델로 바뀝니다` : `새 메이트 '${mate.mateName}'이(가) 앱에 생깁니다`) : '';
+      if (!confirm(`버킷 live2d-model/${name}/ 에 새 버전으로 올릴까요?${who ? '\n' + who + ' (실제 서비스에 바로 반영)' : ''}`)) return;
       go.disabled = true; st.textContent = '올리는 중… (파일 수십 개, 몇 초~수십 초)';
-      const r = await fetch(`/api/v2/jobs/${j.id}/capsule`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
+      const r = await fetch(`/api/v2/jobs/${j.id}/capsule`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, mate }) });
       const x = await r.json().catch(() => ({}));
       go.disabled = false;
       if (!r.ok) { st.textContent = ''; toast(x.error || '올리지 못했습니다'); return; }
-      toast(`${name}/v${x.version} 에 올렸습니다`); memo.insp = null; inspCapsule(j);
+      toast(x.mateId ? `${name}/v${x.version} 올림 · 메이트 #${x.mateId}에 붙음` : `${name}/v${x.version} 에 올렸습니다`); memo.insp = null; inspCapsule(j);
     };
-    up.append(w3, go, st);
-    // what was uploaded: the URL the backend will hand out, and the SQL
+    up.append(go, st);
+    // the latest upload is not on a mate yet (uploaded before a mate was chosen): put it on now, without uploading again
+    const last = ups[0];
+    if (!target.mateId && pick && last && last.modelId && !last.mateId) {
+      const now = el('button', 'btn', `올리지 않고 지금 버전(v${last.version})만 붙이기`);
+      now.onclick = async () => {
+        const mate = pick(); if (!mate) return;
+        if (!confirm(mate.mateId ? `메이트 '${mate.mateName}'의 모델을 v${last.version}로 바꿀까요?` : `새 메이트 '${mate.mateName}'을(를) 만들고 v${last.version}를 붙일까요? (실제 서비스에 바로 반영)`)) return;
+        now.disabled = true;
+        const r = await fetch(`/api/v2/jobs/${j.id}/capsule/mate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ folder: last.name, version: last.version }, mate)) });
+        const x = await r.json().catch(() => ({}));
+        now.disabled = false;
+        if (!r.ok) { toast(x.error || '붙이지 못했습니다'); return; }
+        toast(`메이트 #${x.mateId}에 붙였습니다`); memo.insp = null; inspCapsule(j);
+      };
+      up.append(now);
+    }
+    // what was uploaded
     const hist = el('div', 'sec');
     hist.append(el('h3', null, `올린 버전 ${ups.length}`));
     if (!ups.length) hist.append(el('p', 'hint', '아직 올린 적이 없습니다'));
@@ -592,41 +641,12 @@
       it.append(el('div', 'nm', `${u.name} / v${u.version} · 파일 ${u.files}개 · ${fmtTime(u.at)}`));
       const a = el('a', 'k', u.url); a.href = u.url; a.target = '_blank'; a.rel = 'noopener'; it.append(a);
       const reg = el('p', 'k');
-      reg.textContent = u.modelId ? `백엔드 등록됨: 모델 id ${u.modelId}` + (u.mateId ? ` · 메이트 id ${u.mateId}에 붙음` : ' · 아직 메이트에 안 붙음')
-                                  : (u.registerError ? `등록 실패: ${u.registerError}` : '백엔드에 아직 등록 안 됨');
-      if (u.registerError && !u.modelId) reg.style.color = 'var(--bad)';
+      reg.textContent = (u.modelId ? `모델 #${u.modelId}` : u.registerError ? `등록 실패: ${u.registerError}` : '백엔드 등록 안 됨')
+        + (u.mateId ? ` · 메이트 ${u.mateName || ''} #${u.mateId}에 붙음` : u.attachError ? ` · 붙이기 실패: ${u.attachError}` : '');
+      if ((u.registerError && !u.modelId) || u.attachError) reg.style.color = 'var(--bad)';
       it.append(reg);
-      if (!u.mateId) {                                // put this version on a mate: an existing one (its id) or a new one
-        let wa, mid;
-        if (mateList) {                               // pick from the backend's list
-          wa = el('label', 'fld'); wa.append(el('span', null, '기존 메이트 (그 메이트의 모델을 이 버전으로 바꿈)'));
-          mid = el('select'); mid.append(new Option('— 새 메이트로 만들기 —', ''));
-          for (const x of mateList) {
-            const tag = [x.modelFormat === 'ALIVING2D_V2' ? 'Aliving2D' : x.modelFormat || '모델 없음', x.modelPath, x.comingSoon ? '준비 중' : '', x.active ? '' : '비활성'].filter(Boolean).join(' · ');
-            mid.append(new Option(`${x.name} (#${x.id}) — ${tag}`, x.id));
-          }
-          wa.append(mid);
-        } else [wa, mid] = field('기존 메이트 id (그 메이트의 모델을 이 버전으로)', 'text', '', '예: 2');
-        const [wb, mnm] = field('또는 새 메이트 이름', 'text', j.name || '', '');
-        const [wc, mol] = field('새 메이트 한 줄 소개', 'text', '', '');
-        const go2 = el('button', 'btn primary', '메이트에 붙이기');
-        go2.disabled = !b.ready;
-        go2.onclick = async () => {
-          const body = { folder: u.name, version: u.version };
-          if (mid.value.trim()) body.mateId = Number(mid.value.trim()); else { body.mateName = mnm.value; body.oneLiner = mol.value; }
-          if (!body.mateId && !body.mateName.trim()) { toast('메이트 id나 새 메이트 이름을 넣어 주세요'); return; }
-          if (!confirm(body.mateId ? `메이트 ${body.mateId}의 모델을 ${u.name}/v${u.version}로 바꿀까요?` : `새 메이트 '${body.mateName}'을(를) 만들고 이 모델을 붙일까요?`)) return;
-          go2.disabled = true;
-          const r = await fetch(`/api/v2/jobs/${j.id}/capsule/mate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-          const x = await r.json().catch(() => ({}));
-          go2.disabled = false;
-          if (!r.ok) { toast(x.error || '붙이지 못했습니다'); return; }
-          toast(`메이트 ${x.mateId}에 붙였습니다`); memo.insp = null; inspCapsule(j);
-        };
-        it.append(wa, wb, wc, go2);
-      }
       const det = el('details'), sm = el('summary', 'k', '등록 SQL (기록)'); det.append(sm);
-      const ta = el('textarea'); ta.readOnly = true; ta.value = u.sql; ta.rows = 6; det.append(ta);
+      const ta = el('textarea'); ta.readOnly = true; ta.value = u.sql || ''; ta.rows = 6; det.append(ta);
       it.append(det);
       hist.append(it);
     }
