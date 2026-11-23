@@ -171,6 +171,7 @@
   .eye svg { width: 16px; height: 16px; }
 
   .fld { display: block; margin: 0 0 10px; font-size: 12px; color: var(--quiet); }
+  .fld select { display: block; width: 100%; margin-top: 4px; padding: 7px 9px; border-radius: 7px; border: 1px solid var(--line); background: var(--app); color: inherit; }
   .fld input { display: block; width: 100%; margin-top: 4px; padding: 7px 9px; border-radius: 7px; border: 1px solid var(--line); background: var(--app); color: inherit; }
   .up { margin: 0 0 16px; } .up .nm { font-weight: 600; margin-bottom: 2px; } .up a.k { display: block; word-break: break-all; color: var(--accent); font-size: 11.5px; }
   .up textarea { width: 100%; margin: 6px 0; font: 11px/1.4 ui-monospace, Consolas, monospace; background: var(--app); color: var(--soft); border: 1px solid var(--line); border-radius: 7px; padding: 6px; resize: vertical; }
@@ -510,6 +511,10 @@
     const d = await getJson(`/api/v2/jobs/${j.id}/capsule`);
     if (showSteps !== 'capsule' || sel !== j.id) return;
     const c = (d && d.capsule) || cfg.capsule || {}, ups = (d && d.uploads) || [];
+    // the backend's mates, to pick one (GET /internal/content/mates); none if the backend is older or not set
+    const mr = c.backend && c.backend.ready && ups.some(u => !u.mateId) ? await getJson('/api/capsule/mates') : null;
+    const mateList = (mr && mr.mates) || null;
+    if (showSteps !== 'capsule' || sel !== j.id) return;
     const field = (label, type, val, ph) => {
       const w = el('label', 'fld'); w.append(el('span', null, label));
       const i = el('input'); Object.assign(i, { type, value: val || '', placeholder: ph || '', autocomplete: 'off', spellcheck: false });
@@ -592,8 +597,17 @@
       if (u.registerError && !u.modelId) reg.style.color = 'var(--bad)';
       it.append(reg);
       if (!u.mateId) {                                // put this version on a mate: an existing one (its id) or a new one
-        const [wa, mid] = field('기존 메이트 id (그 메이트의 모델을 이 버전으로)', 'text', '', '예: 2');
-        const [wb, mnm] = field('또는 새 메이트 이름', 'text', '', '');
+        let wa, mid;
+        if (mateList) {                               // pick from the backend's list
+          wa = el('label', 'fld'); wa.append(el('span', null, '기존 메이트 (그 메이트의 모델을 이 버전으로 바꿈)'));
+          mid = el('select'); mid.append(new Option('— 새 메이트로 만들기 —', ''));
+          for (const x of mateList) {
+            const tag = [x.modelFormat === 'ALIVING2D_V2' ? 'Aliving2D' : x.modelFormat || '모델 없음', x.modelPath, x.comingSoon ? '준비 중' : '', x.active ? '' : '비활성'].filter(Boolean).join(' · ');
+            mid.append(new Option(`${x.name} (#${x.id}) — ${tag}`, x.id));
+          }
+          wa.append(mid);
+        } else [wa, mid] = field('기존 메이트 id (그 메이트의 모델을 이 버전으로)', 'text', '', '예: 2');
+        const [wb, mnm] = field('또는 새 메이트 이름', 'text', j.name || '', '');
         const [wc, mol] = field('새 메이트 한 줄 소개', 'text', '', '');
         const go2 = el('button', 'btn primary', '메이트에 붙이기');
         go2.disabled = !b.ready;

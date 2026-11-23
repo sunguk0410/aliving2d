@@ -206,6 +206,11 @@ class Handler(SimpleHTTPRequestHandler):
         if urlsplit(self.path).path == '/api/v2/jobs':
             return self._json({'jobs': v2_jobs(), 'seethrough': local_seethrough(), 'openai': redraw.key_info(),
                                'capsule': capsule().info()})
+        if urlsplit(self.path).path == '/api/capsule/mates':   # the backend's mates, to pick one for a model
+            try:
+                return self._json({'mates': capsule().mates() or []})
+            except Exception as err:  # noqa: BLE001 - shown on the dashboard (an older backend has no list)
+                return self._json({'error': str(err)}, 502)
         m = re.fullmatch(r'/api/v2/jobs/([A-Za-z0-9_-]{1,40})/capsule', urlsplit(self.path).path)
         if m and JOB_ID.fullmatch(m.group(1)):       # what this job has uploaded so far
             return self._json({'uploads': capsule_history(WORK / m.group(1)), 'capsule': capsule().info()})

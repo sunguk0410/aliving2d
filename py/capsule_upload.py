@@ -177,11 +177,17 @@ def payload(bundle, prefix, scale=1.0, offset=(0, 0)):
             'reactions': reacts}
 
 
+def mates():
+    """The backend's mates (GET /internal/content/mates): [{id, name, oneLiner, modelId, modelPath, modelFormat,
+    comingSoon, active}]"""
+    return _api('GET', '/internal/content/mates', None)
+
+
 def _api(method, path, body):
     c = _conf()
     if not (c.get('api') and c.get('token')):
         raise RuntimeError('백엔드 주소와 관리용 토큰을 먼저 넣어 주세요')
-    r = urllib.request.Request(c['api'] + path, data=json.dumps(body).encode(), method=method,
+    r = urllib.request.Request(c['api'] + path, data=None if body is None else json.dumps(body).encode(), method=method,
                                headers={'Authorization': 'Bearer ' + c['token'], 'Content-Type': 'application/json'})
     try:
         with urllib.request.urlopen(r, timeout=30) as resp:
