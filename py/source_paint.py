@@ -72,6 +72,46 @@ def paint_from_source(rig, picture, order_rank=None, edge=2, max_diff=None, keep
     return changed
 
 
+FACE_TOP = ('nose', 'mouth', 'eyewhite', 'irides', 'eyelash', 'eyebrow', 'eyewear', 'front hair', 'headwear')
+
+
+def fill_hollow_face(rig, picture, min_frac=0.05):
+    """The face is one part, skin all the way inside its outline. see-through sometimes gives a face layer that is
+    only its outline and the skin hidden under the bangs, the visible cheeks and chin filed under another layer
+    (the neck): the model then shows what is behind through the face. Fill the inside of the outline: the
+    picture's colour where the picture shows skin, under the eyes, mouth, brows and hair the skin's colour carried
+    in from around (it shows when the eyes close or the hair moves). Returns the filled pixel count."""
+    face = next((p for p in rig.parts if p.name == 'face'), None)
+    if face is None:
+        return 0
+    fa = face.rgba[..., 3]
+    solid = ndi.binary_closing(fa > 0.5, iterations=3)
+    hole = ndi.binary_fill_holes(solid) & (fa < 0.5)     # thin gaps too (strand-shaped ones under the bangs)
+    if hole.sum() < min_frac * max(1, (fa > 0.5).sum() + hole.sum()):
+        return 0
+    H, W = rig.size
+    src = picture_on_canvas(picture, (H, W))
+    tops = [p.rgba[..., 3] for p in rig.parts if p.name in FACE_TOP or p.name.rsplit('_', 1)[0] in FACE_TOP]
+    covered = ndi.binary_dilation(np.max(tops, 0) > 0.1, iterations=3) if tops else np.zeros_like(hole)
+    # beside the layer's own outline the picture has its line too, a little apart: not a second line on the skin
+    covered |= ndi.binary_dilation(solid, iterations=max(3, round(0.006 * H)))
+    known = (hole & ~covered).astype(np.float32)
+    if known.sum() < 50:
+        return 0
+    rgb = src.copy()
+    todo = hole & covered
+    for sigma in (0.01 * H, 0.03 * H, 0.1 * H):        # the skin around, smoothly, widening where it is far
+        num = ndi.gaussian_filter(src * known[..., None], (sigma, sigma, 0))
+        den = ndi.gaussian_filter(known, sigma)
+        ok = todo & (den > 1e-3)
+        rgb[ok] = num[ok] / den[ok][:, None]
+        todo &= ~ok
+    face.rgba = face.rgba.copy()
+    face.rgba[..., :3] = np.where(hole[..., None], rgb, face.rgba[..., :3])
+    face.rgba[..., 3] = np.maximum(fa, hole.astype(np.float32))
+    return int(hole.sum())
+
+
 def shade_hidden(rig, picture, order_rank=None, name='back hair', leaders=('front hair', 'back hair'),
                  dark=0.25, feather=8.0):
     """The back hair behind the face never shows in the front pose, and see-through fills it with a flat grey-brown;

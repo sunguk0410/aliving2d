@@ -2,7 +2,7 @@
 Gaze for a rig: per eye, the iris layer becomes a whole iris (hidden part filled, eye_parts.py), a pupil and
 highlights, all clipped to that eye's white, with keyforms for eyeX / eyeY.
 
-  iris, pupil   move by up to 0.45 iris radius across, 0.30 up/down
+  iris, pupil   move across until the iris nearly meets the eye's corner (0.6 - 1.0 iris radius), 0.30 up/down
   highlights    move half as much (they mirror the light, not the eyeball)
 """
 import os
@@ -37,13 +37,13 @@ def add_gaze(rig, grid=40):
         box = info['box']
         cx, cy, r, _ = info['iris_ellipse']
         # sideways the iris travels until its edge nearly meets the corner of the eye (the white's room beside it,
-        # on the narrower side), at least 0.45 r and at most 0.8 r
+        # on the narrower side), at least 0.6 r and at most 1.0 r - a glance should read from across the room
         row = wm[int(round(cy + box[1]))]
         xs = np.nonzero(row)[0]
         c = cx + box[0]
         room = min(c - xs.min(), xs.max() - c) - r if xs.size else 0.0
-        mx = float(np.clip(0.9 * room, 0.45 * r, 0.8 * r))
-        my = 0.30 * r
+        mx = float(np.clip(1.0 * room, 0.6 * r, 1.0 * r))
+        my = 0.30 * r                  # up/down stays small: narrow eyes roll up under the lid
         new = []
         for key, name, k in (('iris', f'irides_{s}', 1.0), ('pupil', f'pupil_{s}', 1.0),
                              ('highlight2', f'highlight2_{s}', 0.5), ('highlight', f'highlight_{s}', 0.5)):

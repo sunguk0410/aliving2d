@@ -487,8 +487,10 @@ void main() { o = texture(uTex, vUv); }`;
     const gl = canvas.getContext('webgl2', { premultipliedAlpha: true, alpha: true, antialias: true });
     if (!gl) throw new Error('WebGL2 not available');
     const json = await (await fetch(url)).json();
-    const base = url.replace(/[^/]*$/, '');
-    const imgs = await Promise.all(json.parts.map(p => loadImage(base + p.texture)));
+    const base = url.replace(/[?#].*$/, '').replace(/[^/]*$/, '');
+    // a version on the model's url (?v=) goes on its textures too: a rig run rewrites them under the same names
+    const ver = (url.match(/\?[^#]*/) || [''])[0];
+    const imgs = await Promise.all(json.parts.map(p => loadImage(base + p.texture + ver)));
     const parts = json.parts.map((p, i) => new Part(gl, p, imgs[i], opts.meshStep || 12));
     const m = new Model(gl, json, parts);
     // tracking.js armParams reads model.ARMS (shoulder, wrist, bone lengths, outward sign)

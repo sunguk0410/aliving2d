@@ -100,26 +100,20 @@
   .making .err { color: var(--bad); margin-top: 12px; white-space: pre-wrap; font-size: 12.5px; text-align: left; background: #ff6b6b14; padding: 10px 12px; border-radius: 8px; max-height: 160px; overflow: auto; }
 
   /* parts: the stacked layers */
-  .space3 { position: absolute; inset: 0; perspective: 2400px; overflow: hidden; background: radial-gradient(ellipse at 50% 40%, #262833, var(--stage) 70%); }
+  .space3 { position: absolute; inset: 0; perspective: 2400px; overflow: hidden; cursor: grab; touch-action: none; background: radial-gradient(ellipse at 50% 40%, #262833, var(--stage) 70%); }
   .space { position: absolute; left: 50%; top: 46%; transform-style: preserve-3d; transition: transform .8s cubic-bezier(.2,.8,.2,1); }
   .space img { position: absolute; cursor: zoom-in; transition: transform .8s cubic-bezier(.2,.8,.2,1), opacity .25s, filter .25s; }
   .space img.dim { opacity: .06; } .space img.hl { filter: drop-shadow(0 0 3px var(--accent)) drop-shadow(0 0 3px var(--accent)); }
   .space .plate { position: absolute; border: 1px solid #ffffff1a; background: #ffffff08; transition: transform .8s cubic-bezier(.2,.8,.2,1), opacity .5s; }
   .floatbar { position: absolute; left: 50%; transform: translateX(-50%); bottom: 16px; display: flex; gap: 10px; align-items: center; background: #16171ce6; backdrop-filter: blur(8px);
               border: 1px solid var(--line); border-radius: 12px; padding: 6px; z-index: 2; max-width: calc(100% - 24px); overflow-x: auto; }
+  .space3.drag { cursor: grabbing; } .space3.over:not(.drag) { cursor: zoom-in; } .space img { pointer-events: none; }
   .floatbar:empty { display: none; }
+  .floatbar .zoom { display: flex; gap: 4px; } .floatbar .zoom .btn { min-width: 30px; padding: 4px 8px; }
   .floatbar label { display: flex; gap: 8px; align-items: center; color: var(--quiet); font-size: 12px; padding: 0 8px; white-space: nowrap; }
   input[type=range] { accent-color: var(--accent); width: 120px; }
-  .cards { position: absolute; inset: 0; overflow: auto; padding: 18px 18px 84px; }
-  .cards .gh { color: var(--soft); font-weight: 600; margin: 6px 2px 8px; font-size: 12.5px; }
-  .cards .gr { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; margin-bottom: 16px; }
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; cursor: zoom-in; transition: border-color .15s; }
-  .card:hover, .card.hl { border-color: var(--accent); }
-  .card .im { height: 120px; display: grid; place-items: center; padding: 8px; background: repeating-conic-gradient(#20222a 0% 25%, #1a1b21 0% 50%) 50% / 14px 14px; }
-  .card .im img { max-width: 100%; max-height: 104px; object-fit: contain; }
-  .card .nm { padding: 6px 9px 0; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .card .k { padding: 0 9px 7px; font-size: 11px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .empty-note { position: absolute; inset: 0; display: grid; place-items: center; color: var(--quiet); }
+  [hidden] { display: none !important; }      /* a class that sets display must not bring a hidden element back (it covered the stack) */
 
   /* pictures */
   .pic { position: absolute; inset: 18px; }
@@ -164,7 +158,8 @@
 
   .rows { list-style: none; margin: 0; padding: 0 10px; }
   .rows .gh { font-size: 11px; letter-spacing: .5px; color: var(--faint); font-weight: 700; padding: 12px 8px 4px; display: flex; justify-content: space-between; gap: 8px; }
-  .rw { display: grid; grid-template-columns: 40px 1fr auto; gap: 10px; align-items: center; padding: 5px 8px; border-radius: 8px; cursor: zoom-in; }
+  .rw > div { min-width: 0; }
+  .rw { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 5px 8px; border-radius: 8px; cursor: zoom-in; }
   .rw:hover, .rw.hl { background: var(--hover); } .rw.sel { background: var(--accent-soft); }
   .rw .ti { width: 40px; height: 40px; border-radius: 7px; display: grid; place-items: center; overflow: hidden; background: repeating-conic-gradient(#25272f 0% 25%, #1e2026 0% 50%) 50% / 10px 10px; }
   .rw .ti img { max-width: 36px; max-height: 36px; object-fit: contain; }
@@ -215,7 +210,7 @@
     </div></div></div>
     <div class="view" data-v="model"></div>
     <div class="view" data-v="making"><div class="center"><div class="making" id="making"></div></div></div>
-    <div class="view" data-v="parts"><div class="space3" id="space3"><div class="space" id="space"></div></div><div class="cards" id="cards" hidden></div>
+    <div class="view" data-v="parts"><div class="space3" id="space3"><div class="space" id="space"></div></div>
       <div class="empty-note" id="partsEmpty" hidden></div><div class="floatbar" id="partsBar"></div></div>
     <div class="view" data-v="pics"><div class="pic" id="pic"></div></div>
   </section>
@@ -525,33 +520,57 @@
     setTimeout(refresh, 500);
   }
 
-  // ---------- 파츠: the split layers stacked in 3D, the rig's parts as cards; the list on the right ----------
+  // ---------- 파츠: the model's parts (and see-through's own split) stacked in 3D; the list on the right ----------
   const KO = { 'back hair': '뒷머리', 'front hair': '앞머리', face: '얼굴', neck: '목', topwear: '상의', bottomwear: '하의', legwear: '다리', handwear: '팔', footwear: '신발',
     ears: '귀', earwear: '귀 장식', eyebrow: '눈썹', eyelash: '속눈썹', eyewhite: '흰자', irides: '눈동자', nose: '코', mouth: '입', headwear: '머리 장식', neckwear: '넥타이·리본', eyewear: '안경', objects: '소품', head: '머리',
     tail: '꼬리', wings: '날개', lash_upper: '윗 속눈썹', lash_lower: '아랫 속눈썹', lash_crease: '쌍꺼풀 선', eyelid: '윗 눈꺼풀', eyelid_low: '아랫 눈꺼풀', pupil: '동공', highlight: '하이라이트', highlight2: '하이라이트 2',
     smileeye: '웃는 눈', mouthmask: '입 마스크', mouth_inner: '입 안', mouth_upper: '윗입술', mouth_lower: '아랫입술', 'fx blush': '홍조', 'fx tears': '눈물', 'fx gloom': '어두운 선', 'fx sweat': '땀', 'fx anger': '분노 마크', 'fx heart': '하트 눈', 'fx sparkle': '반짝 눈' };
   const ko = n => { const s = /_r$/.test(n) ? ' R' : /_l$/.test(n) ? ' L' : ''; const b = n.replace(/@body$/, '').replace(/_[rl]$/, ''); return (KO[b] || b) + s + (n.endsWith('@body') ? ' (몸 쪽)' : ''); };
   const GROUPS = [['머리카락', /hair/], ['눈썹', /^eyebrow/], ['눈', /^(eye|irides|pupil|highlight|lash|smileeye|fx (heart|sparkle))/], ['입', /^mouth/], ['얼굴', /^(face|nose|ears|earwear|fx)/], ['몸 · 옷', /./]];
-  const SETS = { head: ['얼굴 레이어', 'see-through가 얼굴 크롭을 나눈 레이어. 모델은 여기서 얼굴·눈·입·귀를 가져오고, 보이는 곳은 원본 그림 색으로 다시 칠합니다.'],
-    rig: ['모델 파츠', '모델에 실제로 들어간 그림. 파츠마다 변형 격자 칸 수와 키폼 파라미터. 누르면 크게 봅니다.'],
-    ears: ['귀 덮은 머리', 'GPT가 귀를 머리카락으로 덮어 다시 그린 그림을 나눈 레이어. 모델의 앞머리는 여기(이 그림의 색)에서 가져옵니다.'],
-    body: ['몸 레이어', 'see-through가 상반신 원화를 나눈 레이어. 모델은 여기서 몸·옷·뒷머리·긴 머리를 가져오고, 보이는 곳은 원본 그림 색으로 다시 칠합니다.'] };
-  const P = { key: null, L: null, m: null, set: null, spread: 0.85, off: new Set() };
+  const SETS = { rig: ['모델 파츠', '모델에 실제로 들어간 파츠 (see-through 레이어를 다듬고 고친 뒤, 모델과 같은 쌓는 순서). 쉬는 상태에서 투명한 파츠(입 안, 웃는 눈 등)는 꺼 둠. 파츠를 누르면 크게 봄 · 휠이나 − + 로 확대 · 끌어 이동 · 두 번 눌러 원래대로.'],
+    head: ['원본 · 얼굴', 'see-through가 얼굴 크롭을 나눈 그대로의 레이어 (고치기 전). 모델은 여기서 얼굴·눈·입·귀를 가져와 다듬습니다.'],
+    ears: ['원본 · 귀 덮은 머리', 'GPT가 귀를 머리카락으로 덮어 다시 그린 그림을 나눈 그대로의 레이어. 모델의 앞머리는 여기(이 그림의 색)에서 가져옵니다.'],
+    body: ['원본 · 몸', 'see-through가 상반신 원화를 나눈 그대로의 레이어 (고치기 전). 모델은 여기서 몸·옷·뒷머리를 가져와 다듬습니다.'] };
+  const P = { key: null, L: null, m: null, R: null, set: null, spread: 0.85, off: new Set(), view: { x: 0, y: 0, z: 1 } };
+
+  // the model's parts as a layer set: textures (versioned: a rig run rewrites them under the same names), boxes on
+  // the model canvas, the clip mask each one is drawn through, and whether it shows at rest (opacity keys at defaults)
+  function rigSet(j, m, v) {
+    const byName = Object.fromEntries(m.parts.map(p => [p.name, p]));
+    const def = Object.fromEntries((m.params || []).map(p => [p.id, p.default ?? 0]));
+    const at = (k, x) => {
+      const X = k.values, A = k.alpha;
+      if (x <= X[0]) return A[0];
+      for (let i = 1; i < X.length; i++) if (x <= X[i]) return A[i - 1] + (A[i] - A[i - 1]) * (x - X[i - 1]) / (X[i] - X[i - 1]);
+      return A[A.length - 1];
+    };
+    const src = p => `../bundles/${j.id}/${p.texture}?v=${v}`;
+    return { size: m.canvas, layers: m.parts.filter(p => !p.maskOnly).map(p => {
+      const keys = [...Object.keys(p.keys || {}), ...Object.keys(p.opacity || {})].filter(k => !/^sway/.test(k));
+      const rest = Object.entries(p.opacity || {}).reduce((a, [id, k]) => a * at(k, def[id] ?? 0), 1);
+      const c = p.clip && byName[p.clip];
+      return { name: p.name, src: src(p), box: p.rect, rest,
+               k: `${p.grid.nx}×${p.grid.ny} 격자 · ${keys.join(' ') || '키폼 없음'}${p.clip ? ' · ' + ko(p.clip) + '로 클립' : ''}`,
+               clip: c ? { src: src(c), box: c.rect } : null };
+    }) };
+  }
+  const restOff = () => new Set(P.R ? P.R.layers.flatMap((ly, i) => ly.rest < 0.01 ? [i] : []) : []);
 
   async function drawParts(j) {
     showView('parts');
     const v = [j.steps?.rig, j.steps?.head, j.steps?.body, j.steps?.earsplit].map(s => (s && s.status === 'done' && s.finished) || 0).join('-');
     const key = j.id + ':' + v;
     if (P.key !== key) {
-      P.key = key; P.off = new Set(); memo.parts = null;
+      P.key = key; memo.parts = null;
       const split = ['head', 'body', 'parts'].some(s => j.steps?.[s]?.status === 'done');
       const [L, m] = await Promise.all([split ? getJson(`../work/${j.id}/layers/layers.json?v=${v}`) : null, ready(j) ? getJson(`../bundles/${j.id}/model.json?v=${v}`) : null]);
       if (P.key !== key) return;
-      P.L = L; P.m = m;
+      P.L = L; P.m = m; P.R = m ? rigSet(j, m, v) : null;
+      P.off = P.set === 'rig' || !P.set ? restOff() : new Set();
     }
     if (mode !== 'parts' || sel !== j.id) return;
-    const have = Object.keys(SETS).filter(s => s === 'rig' ? P.m : P.L?.[s]);
-    if (!have.includes(P.set)) P.set = have[0] || null;
+    const have = Object.keys(SETS).filter(s => s === 'rig' ? P.R : P.L?.[s]);
+    if (!have.includes(P.set)) { P.set = have[0] || null; P.off = P.set === 'rig' ? restOff() : new Set(); }
     const k = key + ':' + P.set;
     if (memo.parts === k) return;
     memo.parts = k;
@@ -560,28 +579,37 @@
     if (!P.set) {
       $('inspHead').innerHTML = '<h2>파츠</h2><p>파츠 나누기가 끝나면 여기서 레이어를 볼 수 있습니다.</p>';
       $('partsEmpty').textContent = '아직 나눈 파츠가 없습니다';
-      $('inspBody').replaceChildren(); $('space').replaceChildren(); bar.replaceChildren(); $('cards').hidden = true;
+      $('inspBody').replaceChildren(); $('space').replaceChildren(); bar.replaceChildren();
       return;
     }
     $('inspHead').replaceChildren(el('h2', null, SETS[P.set][0]), el('p', null, SETS[P.set][1]));
     const seg = el('div', 'seg');
     for (const s of have) {
-      const n = s === 'rig' ? P.m.parts.filter(p => !p.maskOnly).length : P.L[s].layers.length;
+      const n = s === 'rig' ? P.R.layers.length : P.L[s].layers.length;
       const b = el('button', s === P.set ? 'on' : '', SETS[s][0]); b.append(el('small', null, n));
-      b.onclick = () => { P.set = s; P.off = new Set(); drawParts(j); }; seg.append(b);
+      b.onclick = () => { P.set = s; P.off = s === 'rig' ? restOff() : new Set(); drawParts(j); };
+      seg.append(b);
     }
     bar.replaceChildren(seg);
-    if (P.set === 'rig') return rigCards(j);
-    const D = P.L[P.set], [CW, CH] = D.size, n = D.layers.length, imgs = [], rows = [];
-    $('cards').hidden = true; $('space3').hidden = false;
+    const D = P.set === 'rig' ? P.R : {
+      size: P.L[P.set].size,
+      layers: P.L[P.set].layers.map(ly => ({ name: ly.name, src: `../work/${j.id}/layers/${ly.file}?v=${v}`, box: ly.box,
+                                              k: `${ly.px.toLocaleString()} px · ${ly.box[2]}×${ly.box[3]}`, clip: null })) };
+    const [CW, CH] = D.size, n = D.layers.length, imgs = [], rows = [];
     const sp = el('input'); sp.type = 'range'; sp.min = 0; sp.max = 1; sp.step = 0.01; sp.value = P.spread; sp.setAttribute('aria-label', '겹침 ↔ 펼침');
     const lab = el('label', null, '겹침'); lab.append(sp, document.createTextNode('펼침')); bar.append(lab);
-    const items = D.layers.map(ly => ({ src: `../work/${j.id}/layers/${ly.file}`, name: ko(ly.name), sub: `${ly.name} · ${ly.px.toLocaleString()} px · ${ly.box[2]}×${ly.box[3]}` }));
+    const zb = (t, title, fn) => { const b = el('button', 'btn', t); b.title = title; b.onclick = fn; return b; };
+    const zoom = el('div', 'zoom');
+    zoom.append(zb('−', '축소 (휠)', () => P.zoom(1 / 1.25)), zb('+', '확대 (휠)', () => P.zoom(1.25)),
+                zb('맞춤', '처음 크기·위치로 (두 번 누르기)', () => { P.view = { x: 0, y: 0, z: 1 }; P.place?.(); }));
+    bar.append(zoom);
+    const items = D.layers.map(ly => ({ src: ly.src, name: ko(ly.name), sub: `${ly.name} · ${ly.k}` }));
     // the list, top of the stack first (like a layers panel)
-    const list = el('ul', 'rows'), gh = el('li', 'gh'); gh.append(el('span', null, `${n}개 · 리깅과 같은 쌓는 순서`), el('span', null, '위 → 아래')); list.append(gh);
+    const list = el('ul', 'rows'), gh = el('li', 'gh');
+    gh.append(el('span', null, `${n}개 · ${P.set === 'rig' ? '모델의' : '리깅과 같은'} 쌓는 순서`), el('span', null, '위 → 아래')); list.append(gh);
     D.layers.forEach((ly, i) => {
-      const r = el('li', 'rw' + (P.off.has(i) ? ' off' : '')), ti = el('div', 'ti'), im = el('img'); im.src = items[i].src; im.loading = 'lazy'; ti.append(im);
-      const tx = el('div'); tx.append(el('div', 'nm', ko(ly.name)), el('div', 'k', `${ly.name} · ${ly.px.toLocaleString()} px`));
+      const r = el('li', 'rw' + (P.off.has(i) ? ' off' : '')), ti = el('div', 'ti'), im = el('img'); im.src = ly.src; im.loading = 'lazy'; ti.append(im);
+      const tx = el('div'); tx.append(el('div', 'nm', ko(ly.name)), el('div', 'k', `${ly.name} · ${ly.k}`));
       const eye = el('button', 'eye'); eye.innerHTML = P.off.has(i) ? EYE_OFF : EYE; eye.title = '쌓은 그림에서 숨기기 · 보이기';
       eye.onclick = e => { e.stopPropagation(); P.off.has(i) ? P.off.delete(i) : P.off.add(i); const off = P.off.has(i); r.classList.toggle('off', off); eye.innerHTML = off ? EYE_OFF : EYE; imgs[i]?.classList.toggle('dim', off); };
       r.append(ti, tx, eye);
@@ -597,49 +625,100 @@
     const W = st.clientWidth || 900, H = st.clientHeight || 600, S = Math.min(W * 0.55, H * 0.62) / Math.max(CW, CH);
     const plate = el('div', 'plate'); Object.assign(plate.style, { width: CW * S + 'px', height: CH * S + 'px', left: -CW * S / 2 + 'px', top: -CH * S / 2 + 'px' }); space.append(plate);
     D.layers.forEach((ly, i) => {
-      const im = el('img'); im.src = items[i].src; im.title = `${ko(ly.name)} (${ly.name})`; im.alt = '';
+      const im = el('img'); im.src = ly.src; im.title = `${ko(ly.name)} (${ly.name})`; im.alt = '';
       const [x, y, w, hh] = ly.box; Object.assign(im.style, { left: (x - CW / 2) * S + 'px', top: (y - CH / 2) * S + 'px', width: w * S + 'px', height: hh * S + 'px' });
+      if (ly.clip) {                                  // drawn through its mask, like the engine (the iris inside the eye white)
+        const [mx, my, mw, mh] = ly.clip.box;
+        const mk = { Image: `url("${ly.clip.src}")`, Size: `${mw * S}px ${mh * S}px`, Position: `${(mx - x) * S}px ${(my - y) * S}px`, Repeat: 'no-repeat' };
+        for (const [a, b] of Object.entries(mk)) { im.style['mask' + a] = b; im.style['webkitMask' + a] = b; }
+      }
       if (P.off.has(i)) im.classList.add('dim');
-      im.onmouseenter = () => { rows[i].classList.add('hl'); rows[i].scrollIntoView({ block: 'nearest' }); }; im.onmouseleave = () => rows[i].classList.remove('hl');
-      im.onclick = () => openLb(items, i);
       space.append(im); imgs.push(im);
     });
     const place = () => {
-      const t = P.spread = Number(sp.value);
-      space.style.transform = `rotateX(${58 * t}deg) rotateZ(${-30 * t}deg) scale(${1 - 0.2 * t})`;
+      const t = P.spread = Number(sp.value), V = P.view;
+      space.style.transform = `translate(${V.x}px, ${V.y}px) scale(${V.z}) rotateX(${58 * t}deg) rotateZ(${-30 * t}deg) scale(${1 - 0.2 * t})`;
       const gap = Math.min(Math.max(30, 700 / n), (H * 0.5) / Math.max(1, n - 1) / Math.sin(58 * Math.PI / 180) / 0.8) * t;
       imgs.forEach((im, i) => { im.style.transform = `translateZ(${(i - (n - 1) / 2) * gap}px)`; });
       plate.style.transform = `translateZ(${(-(n - 1) / 2 - 1) * gap}px)`; plate.style.opacity = t;
     };
+    P.place = place;
+    P.stack = { imgs, rows, items, alpha: [] };
     sp.oninput = place; place();
   }
 
-  function rigCards(j) {
-    $('space3').hidden = true;
-    const cards = $('cards'); cards.hidden = false;
-    const groups = GROUPS.map(([t]) => [t, []]), items = [];
-    for (const p of P.m.parts) if (!p.maskOnly) groups[GROUPS.findIndex(([, re]) => re.test(p.name))][1].push(p);
-    const list = el('ul', 'rows'), out = [];
-    for (const [t, ps] of groups) {
-      if (!ps.length) continue;
-      const gr = el('div', 'gr'), gh = el('li', 'gh'); gh.append(el('span', null, t), el('span', null, ps.length + '개')); list.append(gh);
-      out.push(el('div', 'gh', `${t} · ${ps.length}`), gr);
-      for (const p of ps) {
-        const keys = [...Object.keys(p.keys || {}), ...Object.keys(p.opacity || {})].filter(k => !/^sway/.test(k));
-        const it = { src: `../bundles/${j.id}/${p.texture}`, name: ko(p.name), sub: `${p.name} · 격자 ${p.grid.nx}×${p.grid.ny} · ${keys.join(' ') || '키폼 없음'}` };
-        const i = items.push(it) - 1;
-        const c = el('div', 'card'), im = el('div', 'im'), img = el('img'); img.src = it.src; img.loading = 'lazy'; img.alt = ''; im.append(img);
-        c.append(im, el('div', 'nm', it.name), el('div', 'k', keys.join(' ') || '-')); c.onclick = () => openLb(items, i); gr.append(c);
-        const r = el('li', 'rw'), ti = el('div', 'ti'), im2 = el('img'); im2.src = it.src; im2.loading = 'lazy'; im2.alt = ''; ti.append(im2);
-        const tx = el('div'); tx.append(el('div', 'nm', it.name), el('div', 'k', `${p.grid.nx}×${p.grid.ny} · ${keys.join(' ') || '-'}`));
-        r.append(ti, tx, el('span')); r.onclick = () => openLb(items, i);
-        r.onmouseenter = () => { c.classList.add('hl'); c.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }; r.onmouseleave = () => c.classList.remove('hl');
-        c.onmouseenter = () => { r.classList.add('hl'); r.scrollIntoView({ block: 'nearest' }); }; c.onmouseleave = () => r.classList.remove('hl');
-        list.append(r);
+  // the stack: wheel / − + = zoom (toward the pointer), drag = move it, double click = back to the start. A click opens the part drawn under the pointer: the topmost shown
+  // layer whose own pixel there is not transparent (a layer's box is mostly empty: the bangs' box covers the face)
+  {
+    const st = $('space3'); let d = null, hov = -1, raf = 0;
+    const now = () => { const s = $('space'); s.style.transition = 'none'; P.place?.(); requestAnimationFrame(() => { s.style.transition = ''; }); };
+    // screen point -> the layer's own pixel, through the same 3D transforms the browser draws it with
+    const local = (im, X, Y) => {
+      const r = st.getBoundingClientRect(), space = $('space');
+      const L = parseFloat(im.style.left), T = parseFloat(im.style.top), w = parseFloat(im.style.width), h = parseFloat(im.style.height);
+      const pr = new DOMMatrix(); pr.m34 = -1 / 2400;
+      const M = new DOMMatrix().translate(r.width / 2, r.height / 2).multiply(pr).translate(-r.width / 2, -r.height / 2)
+        .translate(r.width * 0.5, r.height * 0.46).multiply(new DOMMatrix(getComputedStyle(space).transform))
+        .translate(L + w / 2, T + h / 2).multiply(new DOMMatrix(getComputedStyle(im).transform)).translate(-w / 2, -h / 2);
+      const px = X - r.left, py = Y - r.top;
+      const a = M.m11 - px * M.m14, b = M.m21 - px * M.m24, c = px * M.m44 - M.m41;
+      const e = M.m12 - py * M.m14, f = M.m22 - py * M.m24, g = py * M.m44 - M.m42;
+      const det = a * f - b * e;
+      if (Math.abs(det) < 1e-9) return null;
+      const u = (c * f - b * g) / det, v = (a * g - c * e) / det;
+      return u >= 0 && v >= 0 && u < w && v < h ? [u / w, v / h] : null;
+    };
+    const alphaOf = (i, im) => {
+      const A = P.stack.alpha;
+      if (A[i] === undefined) {
+        if (!im.complete || !im.naturalWidth) return null;
+        try {
+          const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight;
+          const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0);
+          A[i] = { w: c.width, h: c.height, d: x.getImageData(0, 0, c.width, c.height).data };
+        } catch { A[i] = null; }
       }
-    }
-    cards.replaceChildren(...out);
-    $('inspBody').replaceChildren(list);
+      return A[i];
+    };
+    const hit = (X, Y) => {
+      const S = P.stack; if (!S) return -1;
+      for (let i = S.imgs.length - 1; i >= 0; i--) {
+        if (P.off.has(i)) continue;
+        const im = S.imgs[i], uv = local(im, X, Y); if (!uv) continue;
+        const a = alphaOf(i, im); if (!a) continue;
+        if (a.d[(Math.floor(uv[1] * a.h) * a.w + Math.floor(uv[0] * a.w)) * 4 + 3] > 40) return i;
+      }
+      return -1;
+    };
+    const light = i => {
+      const S = P.stack; if (!S || i === hov) return;
+      if (hov >= 0) { S.imgs[hov]?.classList.remove('hl'); S.rows[hov]?.classList.remove('hl'); }
+      hov = i; st.classList.toggle('over', i >= 0);
+      if (i >= 0) { S.imgs[i].classList.add('hl'); S.rows[i].classList.add('hl'); S.rows[i].scrollIntoView({ block: 'nearest' }); }
+    };
+    // zoom toward a point of the stage (client coordinates; the stage's middle when none)
+    P.zoom = (f, X, Y) => {
+      const V = P.view, z = Math.min(8, Math.max(0.3, V.z * f)), r = st.getBoundingClientRect();
+      const cx = (X ?? r.left + r.width / 2) - r.left - r.width / 2, cy = (Y ?? r.top + r.height * 0.46) - r.top - r.height * 0.46;
+      V.x = cx - (cx - V.x) * z / V.z; V.y = cy - (cy - V.y) * z / V.z; V.z = z; now(); light(-1);
+    };
+    st.addEventListener('wheel', e => { e.preventDefault(); P.zoom(Math.exp(-e.deltaY * 0.0015), e.clientX, e.clientY); }, { passive: false });
+    st.onpointerdown = e => { if (e.button) return; d = { x: e.clientX, y: e.clientY, ox: P.view.x, oy: P.view.y }; P.dragged = false; };
+    st.onpointermove = e => {
+      if (!d) {
+        cancelAnimationFrame(raf); const X = e.clientX, Y = e.clientY;
+        raf = requestAnimationFrame(() => light(hit(X, Y)));
+        return;
+      }
+      const dx = e.clientX - d.x, dy = e.clientY - d.y;
+      if (!P.dragged && Math.hypot(dx, dy) < 4) return;
+      if (!P.dragged) { P.dragged = true; st.setPointerCapture(e.pointerId); st.classList.add('drag'); light(-1); }
+      P.view.x = d.ox + dx; P.view.y = d.oy + dy; now();
+    };
+    st.onpointerup = st.onpointercancel = () => { d = null; st.classList.remove('drag'); setTimeout(() => { P.dragged = false; }, 0); };
+    st.onpointerleave = () => { if (!d) light(-1); };
+    st.onclick = e => { if (P.dragged) return; const i = hit(e.clientX, e.clientY); if (i >= 0) openLb(P.stack.items, i); };
+    st.ondblclick = () => { P.view = { x: 0, y: 0, z: 1 }; P.place?.(); };
   }
 
   // ---------- 그림: the pictures the pipeline made, one large ----------

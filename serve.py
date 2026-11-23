@@ -175,6 +175,10 @@ class Handler(SimpleHTTPRequestHandler):
 
     def end_headers(self):
         self.send_header('X-Content-Type-Options', 'nosniff')
+        # files change in place (a rig run rewrites bundles/<id>/parts/*.png under the same names): always ask
+        # again - unchanged files come back as a cheap 304 (Last-Modified)
+        if not any(b'Cache-Control' in h for h in getattr(self, '_headers_buffer', [])):
+            self.send_header('Cache-Control', 'no-cache')
         super().end_headers()
 
     def do_GET(self):

@@ -78,7 +78,11 @@ def add_drawn_eyes(rig, src_path, drawn_path, param='eyeSmile', name='smileeye',
             if p is not None:
                 lash |= p.rgba[..., 3] > 0.2
         region = ndi.binary_dilation(wm | lash, iterations=10)
+        hair = byname['front hair'].rgba[..., 3] > 0.5 if 'front hair' in byname else np.zeros((H, W), bool)
+        # the drawing's skin around the eye - not where the bangs lie (an eye under the hair has a ring of hair)
         ring = ndi.binary_dilation(region, iterations=8) & ~region & (face.rgba[..., 3] > 0.9)
+        bare = ring & ~ndi.binary_dilation(hair, iterations=2)
+        ring = bare if bare.sum() > 20 else ring
         skin_ai = np.median(drw[ring], axis=0) if ring.sum() > 20 else np.median(drw[region], axis=0)
         # strokes = whole drawn shapes: start from clearly dark pixels the AI added (the lash arch) and grow
         # through every connected pixel it changed that is not skin, so the arch comes whole (its lighter inside
@@ -87,7 +91,6 @@ def add_drawn_eyes(rig, src_path, drawn_path, param='eyeSmile', name='smileeye',
         changed = np.abs(drw - src).max(-1)
         lum = drw @ np.array([0.299, 0.587, 0.114], np.float32)
         skin_l = float(skin_ai @ np.array([0.299, 0.587, 0.114], np.float32))
-        hair = byname['front hair'].rgba[..., 3] > 0.5 if 'front hair' in byname else np.zeros((H, W), bool)
         cand = region & ~hair & (changed > 0.05) & (dist > 0.06)
         seed = cand & (lum < skin_l - 0.30)
         grown = ndi.binary_propagation(seed, mask=cand)

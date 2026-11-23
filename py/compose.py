@@ -22,7 +22,7 @@ from psd_tools import PSDImage
 
 sys.path.insert(0, os.path.dirname(__file__))
 from rig import load_psd  # noqa: E402
-from artisan import build, turn_disp, nod_disp, ORDER  # noqa: E402
+from artisan import build, turn_disp, nod_disp, ORDER, TURN_X, TURN_Y  # noqa: E402
 from export_bundle import part_spec, write, PARAMS  # noqa: E402
 from body_rig import BODY_PARAMS, frame, add_body_keys, drive_physics  # noqa: E402
 from face_expr import EXPR_PARAMS  # noqa: E402
@@ -108,12 +108,16 @@ def compose(body_psd, base_png, head_psd, box, head_png, out, mouth_open=None, s
     from artisan import order_rank
     from source_paint import uncover
     uncover(body, base_png)
+    from neck_rig import build_neck
+    build_neck(body, base_png, order_rank)            # neck over the clothes, a long column
     from source_paint import FUSED, clear_rim
     clear_rim(body, base_png)
     fuse = FUSED if 'arms' not in extras else ()      # a rigged arm moves against the torso: their edge stays
     paint_from_source(body, base_png, order_rank, fuse=fuse)
     from source_paint import shade_hidden
     shade_hidden(body, base_png, order_rank)
+    from neck_rig import shade_neck
+    shade_neck(body, base_png, order_rank)            # the head's shadow on the neck: one tone, on behind the jaw
     from source_paint import clear_fringe
     clear_fringe(body, base_png)
     s, bx, by = psd_map(body.size[1], img_size)
@@ -151,10 +155,10 @@ def compose(body_psd, base_png, head_psd, box, head_png, out, mouth_open=None, s
         z = np.zeros_like(p.warp.rest)
         keys = dict(p.keys)
         if p.name in ('back hair', 'front hair', 'neck', 'neckwear', 'headwear'):
-            keys['angleX'] = {-1.0: turn_disp(p, Lb, -20.0, Rb, Db), 0.0: z, 1.0: turn_disp(p, Lb, 20.0, Rb, Db)}
-            keys['angleY'] = {-1.0: nod_disp(p, Lb, -14.0, Rb, Db), 0.0: z, 1.0: nod_disp(p, Lb, 14.0, Rb, Db)}
+            keys['angleX'] = {-1.0: turn_disp(p, Lb, -TURN_X, Rb, Db), 0.0: z, 1.0: turn_disp(p, Lb, TURN_X, Rb, Db)}
+            keys['angleY'] = {-1.0: nod_disp(p, Lb, -TURN_Y, Rb, Db), 0.0: z, 1.0: nod_disp(p, Lb, TURN_Y, Rb, Db)}
         return part_spec(name or (p.name + '@body' if p.name == 'front hair' else p.name), p.rgba, p.warp, keys,
-                         opacity, group, bones=getattr(p, 'bones', None))
+                         opacity, group, p.clip, bones=getattr(p, 'bones', None))
 
     # the outfits: their clothing layers next to the base ones, switched by outfit_<name> (outfit.py)
     from outfit import parts as outfit_parts, weave

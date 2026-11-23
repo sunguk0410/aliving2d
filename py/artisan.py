@@ -205,8 +205,9 @@ def nod_disp(part, L, deg, R, D):
     return np.stack([np.zeros_like(dy), dy], -1).astype(np.float32)
 
 
-# the neck is behind the clothes (a collar covers its foot; drawn over them, its hidden edge shows through)
-ORDER = ['back hair', 'neck', 'legwear', 'bottomwear', 'topwear', 'handwear', 'neckwear', 'ears', 'earwear', 'face', 'nose', 'mouth', 'fx blush',
+# the neck is in front of the clothes (the back of the collar lies behind it; where the picture shows the front of
+# the collar over the neck, the neck is cut there - neck_rig.py)
+ORDER = ['back hair', 'legwear', 'bottomwear', 'topwear', 'neck', 'handwear', 'neckwear', 'ears', 'earwear', 'face', 'nose', 'mouth', 'fx blush',
          'eyewhite', 'irides', 'eyelash', 'eyewear', 'eyebrow', 'fx tears', 'front hair', 'headwear',
          'fx gloom', 'fx sweat', 'fx anger', 'objects']
 
@@ -255,7 +256,12 @@ EAR_COVERS = ('front hair', 'headwear')
 EXTRAS = ('physics', 'arms', 'body', 'fx', 'presets')
 
 
-def build(rig, deg=20.0, deg_y=14.0, gaze=True, mouth_src=None, mouth_open=None, smile_eyes=None, hair=None,
+# how far the head turns at angleX / angleY = +-1 (degrees): kept modest - the head is one drawing (a turn past
+# this shows what the picture cannot: the side of the face, the jaw leaving the neck)
+TURN_X, TURN_Y = 15.0, 10.0
+
+
+def build(rig, deg=TURN_X, deg_y=TURN_Y, gaze=True, mouth_src=None, mouth_open=None, smile_eyes=None, hair=None,
           ears=True, extras=(), ears_covered=None, ears_split=None):
     """mouth_src: the picture the PSD was made from; mouth_open / smile_eyes: the same picture with the mouth
     open / the eyes smiling (^ ^), drawn by AI - used as drawn states (Live2D 描き目); ears_covered: the same
@@ -274,7 +280,8 @@ def build(rig, deg=20.0, deg_y=14.0, gaze=True, mouth_src=None, mouth_open=None,
         from source_paint import picture_on_canvas
         add_eyewhite(rig, picture_on_canvas(mouth_src, rig.size))
     if mouth_src:                                   # visible pixels from the original picture (source_paint.py)
-        from source_paint import paint_from_source, uncover
+        from source_paint import paint_from_source, uncover, fill_hollow_face
+        fill_hollow_face(rig, mouth_src)            # a face layer that is only its outline: skin inside
         uncover(rig, mouth_src)                     # the neck shows where the picture shows it
         # the ear is a part of its own on the side of the head, under the hair (it turns with the head). The picture
         # shows it between the locks, so the hair over it is not in the picture: it comes from the split of the
@@ -352,7 +359,7 @@ if __name__ == '__main__':
     ap = argparse.ArgumentParser()
     ap.add_argument('psd')
     ap.add_argument('out')
-    ap.add_argument('--deg', type=float, default=20)
+    ap.add_argument('--deg', type=float, default=TURN_X)
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     rig = load_psd(a.psd, grid=60)
