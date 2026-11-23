@@ -50,6 +50,19 @@ def pid_alive(pid):
         return False
 
 
+def capsule():
+    sys.path.insert(0, os.path.join(ROOT, 'py'))
+    import capsule_upload
+    return capsule_upload
+
+
+def capsule_history(d):
+    try:
+        return json.loads((d / 'capsule.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return []
+
+
 def kill_job(pid):
     """Stop a pipeline this server started (v2_start) and everything it started."""
     if pid and pid_alive(pid):
@@ -191,7 +204,11 @@ class Handler(SimpleHTTPRequestHandler):
             self.end_headers()
             return
         if urlsplit(self.path).path == '/api/v2/jobs':
-            return self._json({'jobs': v2_jobs(), 'seethrough': local_seethrough(), 'openai': redraw.key_info()})
+            return self._json({'jobs': v2_jobs(), 'seethrough': local_seethrough(), 'openai': redraw.key_info(),
+                               'capsule': capsule().info()})
+        m = re.fullmatch(r'/api/v2/jobs/([A-Za-z0-9_-]{1,40})/capsule', urlsplit(self.path).path)
+        if m and JOB_ID.fullmatch(m.group(1)):       # what this job has uploaded so far
+            return self._json({'uploads': capsule_history(WORK / m.group(1)), 'capsule': capsule().info()})
         m = re.fullmatch(r'/api/v2/jobs/([A-Za-z0-9_-]{1,40})/export', urlsplit(self.path).path)
         if m:                                       # the capsule zip (py/export_capsule.py)
             return self._export(m.group(1))
@@ -328,6 +345,14 @@ class Handler(SimpleHTTPRequestHandler):
             if not self.same_origin():
                 return
             return self._v2_post(path)
+        if path == '/api/capsule/config' and self.headers.get('Origin'):
+            if not self.same_origin():
+                return
+            try:
+                got = json.loads(self._body(8192) or b'{}')
+                return self._json(capsule().save(got.get('url'), got.get('key'), got.get('api'), got.get('token')))
+            except (ValueError, AttributeError) as err:
+                return self._json({'error': str(err)}, 400)
         if path not in ('/api/seethrough/install', '/api/redraw/key') or not self.headers.get('Origin'):
             return self._not_allowed()
         if not self.same_origin():
@@ -420,6 +445,12 @@ class Handler(SimpleHTTPRequestHandler):
                 opts['extras'] = sorted({x for x in got['extras'] if x in EXTRAS})
             f.write_text(json.dumps(opts), encoding='utf-8')
             return self._json({'options': opts})
+        m = re.fullmatch(r'/api/v2/jobs/([A-Za-z0-9_-]{1,40})/capsule', path)
+        if m and JOB_ID.fullmatch(m.group(1)):
+            return self._capsule_upload(WORK / m.group(1), m.group(1))
+        m = re.fullmatch(r'/api/v2/jobs/([A-Za-z0-9_-]{1,40})/capsule/mate', path)
+        if m and JOB_ID.fullmatch(m.group(1)):
+            return self._capsule_mate(WORK / m.group(1))
         m = re.fullmatch(r'/api/v2/jobs/([A-Za-z0-9_-]{1,40})/stop', path)
         if m and JOB_ID.fullmatch(m.group(1)):
             d = WORK / m.group(1)
@@ -460,6 +491,73 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json({'error': '일부 파일을 지우지 못했습니다 (다른 프로그램이 쓰는 중)'}, 500)
             return self._json({'deleted': True})
         return self._json({'error': 'not found'}, 404)
+
+    def _capsule_upload(self, d, job_id):
+        """'캡슐에 올리기': the job's bundle to Supabase Storage <name>/v<n>/ + the SQL that registers it
+        (py/capsule_upload.py). Kept in work/<job>/capsule/ (the SQL) and capsule.json (the list)."""
+        import time as _time
+        try:
+            got = json.loads(self._body(4096) or b'{}')
+        except ValueError:
+            return self._json({'error': '잘못된 요청'}, 400)
+        bundle = Path(ROOT) / 'bundles' / job_id
+        if not (bundle / 'model.json').is_file():
+            return self._json({'error': '모델이 아직 없습니다'}, 404)
+        name = str(got.get('name') or '').strip().lower()
+        try:
+            scale = float(got.get('scale', 1.0))
+        except (TypeError, ValueError):
+            scale = 1.0
+        C = capsule()
+        try:
+            res = C.upload(str(bundle), name)
+        except (ValueError, RuntimeError, OSError) as err:
+            return self._json({'error': str(err)}, 400)
+        if C.info()['backend']['ready']:              # registered in the backend's database (ADR 0033)
+            try:
+                res['modelId'] = C.register(str(bundle), res['prefix'], scale=scale)['modelId']
+            except (RuntimeError, OSError, KeyError, TypeError) as err:
+                res['registerError'] = str(err)
+        sql = C.sql(str(bundle), res['prefix'], scale=scale, title=f'{name} v{res["version"]} (작업 {job_id})')
+        (d / 'capsule').mkdir(exist_ok=True)
+        fn = f'{name}-v{res["version"]}.sql'
+        (d / 'capsule' / fn).write_text(sql, encoding='utf-8')
+        res.update(sql=sql, sql_file=f'work/{job_id}/capsule/{fn}', at=_time.time())
+        hist = capsule_history(d)
+        hist.insert(0, res)
+        (d / 'capsule.json').write_text(json.dumps(hist, ensure_ascii=False, indent=1), encoding='utf-8')
+        return self._json(res)
+
+    def _capsule_mate(self, d):
+        """An uploaded version on a mate: {folder, version, mateId} (swap the model of that mate) or {folder,
+        version, mateName, oneLiner} (a new mate). Registers the version first if that failed or the backend was not set then."""
+        try:
+            got = json.loads(self._body(8192) or b'{}')
+        except ValueError:
+            return self._json({'error': '잘못된 요청'}, 400)
+        hist = capsule_history(d)
+        u = next((x for x in hist if x.get('version') == got.get('version') and x.get('name') == got.get('folder')), None)
+        if not u:
+            return self._json({'error': '그 버전을 올린 기록이 없습니다'}, 404)
+        C = capsule()
+        job_id = d.name
+        try:
+            if not u.get('modelId'):
+                u['modelId'] = C.register(str(Path(ROOT) / 'bundles' / job_id), u['prefix'])['modelId']
+                u.pop('registerError', None)
+            if got.get('mateId'):
+                r = C.set_model(int(got['mateId']), u['modelId'])
+            else:
+                nm = str(got.get('mateName') or '').strip()
+                if not nm:
+                    return self._json({'error': '메이트 이름이나 id를 넣어 주세요'}, 400)
+                r = C.create_mate(nm, str(got.get('oneLiner') or '').strip() or None, u['modelId'])
+        except (RuntimeError, OSError, ValueError, KeyError, TypeError) as err:
+            (d / 'capsule.json').write_text(json.dumps(hist, ensure_ascii=False, indent=1), encoding='utf-8')
+            return self._json({'error': str(err)}, 400)
+        u['mateId'] = r.get('mateId')
+        (d / 'capsule.json').write_text(json.dumps(hist, ensure_ascii=False, indent=1), encoding='utf-8')
+        return self._json(u)
 
     def _outfit_post(self, d, oid, action):
         """Outfits of a job (py/outfit.py): add one (the body is the picture of the top, X-Name its name), delete

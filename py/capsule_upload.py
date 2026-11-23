@@ -1,0 +1,278 @@
+"""
+'캡슐에 올리기': a model bundle to the capsule backend's Supabase Storage, registered through the backend's content
+admin API (Backend_lab ADR 0033: POST /internal/content/models, mates). The SQL is still written as a record.
+
+  bucket   live2d-model (public, ADR 0024 of Backend_lab), path <name>/v<n>/ - a new version folder every time
+           (never overwritten: browsers and the CDN cache by URL)
+  files    the bundle as it is: model.json, parts/*.png, expressions/*.exp3.json, motions/*.motion3.json
+  SQL      live2d_models (format ALIVING2D_V2, model_json_path model.json), live2d_expressions (name = English
+           file name, label = Korean - the backend's rule for Aliving2D), live2d_motions, live2d_reaction_maps (the
+           rows of engine/reactions.default.json = the backend seed's table). For a content migration in
+           Backend_lab - not run here: the database is the backend's.
+
+The Supabase project URL and its service-role key, and the backend's address and content admin token, live in
+<repo>/.local/supabase.json on this PC only (git-ignored, never served); the dashboard only sees the keys' last four
+characters. Standard library only.
+
+  python py/capsule_upload.py <bundle dir> <name>     upload, print the URL and the SQL
+"""
+import json
+import mimetypes
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.request
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CONF = os.path.join(ROOT, '.local', 'supabase.json')
+BUCKET = 'live2d-model'
+NAME = re.compile(r'[a-z0-9][a-z0-9_-]{0,39}')     # Supabase keys: no Korean, no spaces (ADR 0024)
+
+
+# ---------------------------------------------------------------- settings
+def _conf():
+    try:
+        with open(CONF, encoding='utf-8') as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def info():
+    c = _conf()
+    url, key = c.get('url', ''), c.get('key', '')
+    api, tok = c.get('api', ''), c.get('token', '')
+    return {'ready': bool(url and key), 'url': url, 'hint': ('…' + key[-4:]) if key else '', 'bucket': c.get('bucket', BUCKET),
+            'cdn': cdn_base(url, c.get('bucket', BUCKET)) if url else '',
+            'backend': {'ready': bool(api and tok), 'api': api, 'hint': ('…' + tok[-4:]) if tok else ''}}
+
+
+API = re.compile(r'https://[A-Za-z0-9.-]+(:\d+)?|http://(localhost|127\.0\.0\.1)(:\d+)?')
+
+
+def save(url=None, key=None, api=None, token=None):
+    c = _conf()
+    if api is not None:
+        api = api.strip().rstrip('/')
+        if api and not API.fullmatch(api):
+            raise ValueError('백엔드 주소는 https://… (이 PC의 로컬 서버만 http://localhost:포트)')
+        c['api'] = api
+    if token is not None:
+        token = token.strip()
+        if token and (len(token) > 500 or any(ch.isspace() for ch in token)):
+            raise ValueError('토큰 형식이 아닙니다')
+        c['token'] = token
+    if url is not None:
+        url = url.strip().rstrip('/')
+        if url and not re.fullmatch(r'https://[a-z0-9-]+\.supabase\.co', url):
+            raise ValueError('Supabase 프로젝트 주소 형식이 아닙니다 (https://<프로젝트>.supabase.co)')
+        c['url'] = url
+    if key is not None:
+        key = key.strip()
+        if key and (len(key) > 2000 or any(ch.isspace() for ch in key)):
+            raise ValueError('키 형식이 아닙니다')
+        c['key'] = key
+    c = {k: v for k, v in c.items() if v}
+    os.makedirs(os.path.dirname(CONF), exist_ok=True)
+    with open(CONF, 'w', encoding='utf-8') as f:
+        json.dump(c, f)
+    return info()
+
+
+def cdn_base(url, bucket=BUCKET):
+    """What the backend's CAPSULE_CDN_BASE_URL is: the public bucket."""
+    return f'{url}/storage/v1/object/public/{bucket}'
+
+
+# ---------------------------------------------------------------- storage API
+def _req(method, path, body=None, ctype='application/json', extra=None):
+    c = _conf()
+    if not (c.get('url') and c.get('key')):
+        raise RuntimeError('Supabase 주소와 키를 먼저 넣어 주세요')
+    data = json.dumps(body).encode() if isinstance(body, (dict, list)) else body
+    h = {'Authorization': 'Bearer ' + c['key'], 'apikey': c['key'], 'Content-Type': ctype}
+    h.update(extra or {})
+    r = urllib.request.Request(c['url'] + path, data=data, method=method, headers=h)
+    try:
+        with urllib.request.urlopen(r, timeout=60) as resp:
+            out = resp.read()
+    except urllib.error.HTTPError as e:
+        msg = e.read().decode('utf-8', 'replace')[:300]
+        raise RuntimeError(f'Supabase {e.code}: {msg}') from None
+    except urllib.error.URLError as e:
+        raise RuntimeError(f'Supabase에 연결하지 못했습니다: {e.reason}') from None
+    return json.loads(out) if out[:1] in (b'{', b'[') else out
+
+
+def versions(name, bucket=None):
+    """The v<n> folders already under <name>/ in the bucket."""
+    bucket = bucket or _conf().get('bucket', BUCKET)
+    rows = _req('POST', f'/storage/v1/object/list/{bucket}', {'prefix': f'{name}/', 'limit': 1000, 'offset': 0})
+    return sorted(int(m.group(1)) for r in rows for m in [re.fullmatch(r'v(\d+)', r.get('name', ''))] if m)
+
+
+def bundle_files(bundle):
+    out = []
+    for dp, _, fs in os.walk(bundle):
+        for f in sorted(fs):
+            full = os.path.join(dp, f)
+            out.append((os.path.relpath(full, bundle).replace('\\', '/'), full))
+    return sorted(out)
+
+
+def upload(bundle, name, progress=None):
+    """Uploads the bundle to <name>/v<next>/. Returns {name, version, prefix, url, files}."""
+    if not NAME.fullmatch(name or ''):
+        raise ValueError('이름은 영문 소문자·숫자·_·- (예: malfoy)')
+    if not os.path.exists(os.path.join(bundle, 'model.json')):
+        raise FileNotFoundError('model.json 이 없습니다')
+    bucket = _conf().get('bucket', BUCKET)
+    v = (max(versions(name, bucket), default=0)) + 1
+    prefix = f'{name}/v{v}/'
+    files = bundle_files(bundle)
+    for i, (rel, full) in enumerate(files):
+        with open(full, 'rb') as f:
+            data = f.read()
+        ctype = mimetypes.guess_type(rel)[0] or 'application/octet-stream'
+        if rel.endswith('.json'):
+            ctype = 'application/json'
+        _req('POST', f'/storage/v1/object/{bucket}/{prefix}{rel}', data, ctype,
+             {'x-upsert': 'false', 'cache-control': '31536000'})    # a version folder never changes
+        if progress:
+            progress(i + 1, len(files))
+    return {'name': name, 'version': v, 'prefix': prefix, 'files': len(files),
+            'url': cdn_base(_conf()['url'], bucket) + '/' + prefix + 'model.json'}
+
+
+# ---------------------------------------------------------------- the backend's content admin API (ADR 0033)
+def payload(bundle, prefix, scale=1.0, offset=(0, 0)):
+    """POST /internal/content/models body: the model, its expressions / motions, and the reaction table
+    (engine/reactions.default.json = the backend seed's rows) pointing at expression names."""
+    m = json.load(open(os.path.join(bundle, 'model.json'), encoding='utf-8'))
+    ex = m.get('expressions') or []
+    mo = m.get('motions') or []
+    try:
+        table = json.load(open(os.path.join(ROOT, 'engine', 'reactions.default.json'), encoding='utf-8'))['reactions']
+    except (OSError, ValueError, KeyError):
+        table = {}
+    by = {e.get('label') or e['name']: e['name'] for e in ex}
+    by.update({e['name']: e['name'] for e in ex})
+    reacts = []
+    for trig, rows in table.items():
+        for r in rows:
+            e = by.get(r.get('expression'))
+            if e:
+                reacts.append({'trigger': trig, 'intensity': r.get('intensity'), 'expression': e})
+    return {'format': 'ALIVING2D_V2', 'storagePrefix': prefix, 'modelJsonPath': 'model.json', 'scale': scale,
+            'offsetX': int(offset[0]), 'offsetY': int(offset[1]),
+            'expressions': [{'name': e['name'], 'label': e.get('label') or e['name'], 'file': e['file']} for e in ex],
+            'motions': [{'group': x['group'], 'name': x['name'], 'label': x.get('label') or x['name'], 'file': x['file']}
+                        for x in mo],
+            'reactions': reacts}
+
+
+def _api(method, path, body):
+    c = _conf()
+    if not (c.get('api') and c.get('token')):
+        raise RuntimeError('백엔드 주소와 관리용 토큰을 먼저 넣어 주세요')
+    r = urllib.request.Request(c['api'] + path, data=json.dumps(body).encode(), method=method,
+                               headers={'Authorization': 'Bearer ' + c['token'], 'Content-Type': 'application/json'})
+    try:
+        with urllib.request.urlopen(r, timeout=30) as resp:
+            return json.loads(resp.read() or b'{}').get('data')
+    except urllib.error.HTTPError as e:
+        try:
+            d = json.loads(e.read())
+            msg = (d.get('detail') or {}).get('reason') or d.get('code') or ''
+        except ValueError:
+            msg = ''
+        if e.code == 401:
+            msg = '토큰이 맞지 않습니다'
+        elif e.code == 404 and not msg:
+            msg = '관리용 API가 없습니다 (백엔드에 CAPSULE_CONTENT_ADMIN_TOKEN이 설정됐는지)'
+        raise RuntimeError(f'백엔드 {e.code}: {msg}') from None
+    except urllib.error.URLError as e:
+        raise RuntimeError(f'백엔드에 연결하지 못했습니다: {e.reason}') from None
+
+
+def register(bundle, prefix, scale=1.0, offset=(0, 0)):
+    """{modelId, ...} - the model's rows in the backend's database."""
+    return _api('POST', '/internal/content/models', payload(bundle, prefix, scale, offset))
+
+
+def create_mate(name, one_liner=None, model_id=None, intro=None, hashtags=()):
+    return _api('POST', '/internal/content/mates', {'name': name, 'oneLiner': one_liner, 'intro': intro,
+                                                     'hashtags': list(hashtags), 'modelId': model_id})
+
+
+def set_model(mate_id, model_id):
+    return _api('PUT', f'/internal/content/mates/{int(mate_id)}/model', {'modelId': model_id})
+
+
+# ---------------------------------------------------------------- SQL (a record of what was registered)
+def q(s):
+    return "'" + str(s).replace("'", "''") + "'"
+
+
+def sql(bundle, prefix, scale=1.0, offset=(0, 0), title=''):
+    """The rows that register the uploaded model (one statement; ids come from the database)."""
+    m = json.load(open(os.path.join(bundle, 'model.json'), encoding='utf-8'))
+    ex = m.get('expressions') or []
+    mo = m.get('motions') or []
+    try:
+        table = json.load(open(os.path.join(ROOT, 'engine', 'reactions.default.json'), encoding='utf-8'))['reactions']
+    except (OSError, ValueError, KeyError):
+        table = {}
+    by_label = {e.get('label') or e['name']: e['name'] for e in ex}
+    by_label.update({e['name']: e['name'] for e in ex})
+    reacts = []
+    for trig, rows in table.items():
+        for r in rows:
+            e = by_label.get(r.get('expression'))
+            if e:
+                reacts.append((trig, r.get('intensity'), e))
+    lines = [f'-- Aliving2D 모델 {title} - Supabase 버킷 {BUCKET}/{prefix} ({time.strftime("%Y-%m-%d")}, py/capsule_upload.py)',
+             '-- 표정 name = 파일 영문 이름, label = 한국어 (schema.sql: Aliving2D는 name이 영문). 반응은 engine/reactions.default.json(= 시드 반응표)',
+             '-- 메이트에 붙이기: UPDATE characters SET model_id = <아래에서 생긴 live2d_models.id> WHERE id = <메이트 id>;',
+             'WITH m AS (',
+             '    INSERT INTO live2d_models (storage_prefix, model_json_path, scale, offset_x, offset_y, format)',
+             f"    VALUES ({q(prefix)}, 'model.json', {scale:.2f}, {int(offset[0])}, {int(offset[1])}, 'ALIVING2D_V2')",
+             '    RETURNING id',
+             ')']
+    if ex:
+        vals = ',\n'.join(f'        ({q(e["name"])}, {q(e.get("label") or e["name"])}, {q(e["file"])})' for e in ex)
+        lines += [', e AS (',
+                  '    INSERT INTO live2d_expressions (model_id, name, label, file_path)',
+                  '    SELECT m.id, x.name, x.label, x.file FROM m, (VALUES',
+                  vals,
+                  '    ) AS x (name, label, file)',
+                  '    RETURNING id, name',
+                  ')']
+    if mo:
+        vals = ',\n'.join(f'        ({q(x["group"])}, {q(x["name"])}, {q(x.get("label") or x["name"])}, {q(x["file"])})' for x in mo)
+        lines += [', mo AS (',
+                  '    INSERT INTO live2d_motions (model_id, group_name, name, label, file_path)',
+                  '    SELECT m.id, x.g, x.name, x.label, x.file FROM m, (VALUES',
+                  vals,
+                  '    ) AS x (g, name, label, file)',
+                  '    RETURNING id',
+                  ')']
+    if ex and reacts:
+        vals = ',\n'.join(f'    ({q(t)}, {"NULL::smallint" if i is None else i}, {q(n)})' for t, i, n in reacts)
+        lines += ['INSERT INTO live2d_reaction_maps (model_id, trigger_type, intensity, expression_id)',
+                  'SELECT m.id, r.trig, r.intensity, e.id FROM m, (VALUES',
+                  vals,
+                  ') AS r (trig, intensity, expr)',
+                  'JOIN e ON e.name = r.expr;']
+    else:
+        lines += ['SELECT id FROM m;']
+    return '\n'.join(lines) + '\n'
+
+
+if __name__ == '__main__':
+    b, n = sys.argv[1], sys.argv[2]
+    res = upload(b, n, lambda i, k: print(f'\r{i}/{k}', end='', flush=True))
+    print('\n' + res['url'])
+    print(sql(b, res['prefix'], title=n))

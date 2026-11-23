@@ -42,6 +42,7 @@
 | `studio/index.html` | 대시보드(`/`, 어두운 스튜디오 테마): 왼쪽 작업 레일(+ 새 그림, 아무 데나 끌어 놓기), 위 막대(이름 눌러 바꾸기, 상태, **모델·파츠·그림** 전환, 내보내기), 가운데 무대, 오른쪽 패널(모델: 만드는 동안만 단계·여기부터 다시, 완성 뒤엔 위 막대 '단계'로 / 파츠: 레이어 목록·숨기기 / 그림: 목록). 파츠 무대는 기본이 **모델 파츠**(고친 뒤, 클립 마스크·쉬는 상태 불투명도 반영) 3D 펼치기, '원본 · 얼굴/몸'은 see-through 그대로. 무대의 파츠를 누르면 그 자리에 그려진 파츠가 크게(−/+·휠·끌기·←→), 무대는 휠·−/+ 확대, 끌어 이동. 위 막대 '삭제'(작업·모델 지움, 진행 중이면 멈춘 뒤). 주소 `#작업/모드` |
 | `py/export_capsule.py` | 캡슐용 내보내기 zip: `model/`(묶음) + `engine/`(engine.js·player.js·반응표) + `index.html`(재생 페이지) + README. 대시보드 '캡슐용 내보내기' = `GET /api/v2/jobs/<id>/export` |
 | `py/export_bundle.py` | 묶음 v2 쓰기 (`model.json` + `parts/*.png`), CLI |
+| `py/capsule_upload.py` | **캡슐에 올리기**(대시보드 모델 화면 위 막대): 묶음을 Supabase 버킷 `live2d-model/<이름>/v<번호>/`에 올리고(덮어쓰지 않음), 캡슐 백엔드 관리용 API(Backend_lab ADR 0033 `POST /internal/content/models`)로 등록, '메이트에 붙이기'(`POST /internal/content/mates`, `PUT …/mates/{id}/model`). Supabase 키·백엔드 주소·토큰은 `.local/supabase.json`(이 PC만). 올린 기록·SQL은 `work/<작업>/capsule.json`·`capsule/` |
 | `py/gpt_image.py` | OpenAI 이미지 편집(키·모델은 `seethrough/redraw.py`) |
 | `py/upscale.py` | Real-ESRGAN anime 6B (패키지 없이 직접 정의, 가중치 `.local/models/`) |
 | `engine/engine.js` | 브라우저 엔진(WebGL2): 키폼, 불투명도, 섞기 그룹, 클립 마스크, 마스크 전용 파츠, 머리카락 진자 물리(`step`), 팔 회전 디포머 + IK(`model.ARMS`는 tracking.js용) |
@@ -91,13 +92,15 @@ python py/gpt_image.py <그림> <출력> --prompt-file <프롬프트> [--size 10
 - [x] 웃는 눈: 변형 눈꺼풀이 만나는 선을 GPT ^ ^ 그림의 아치 아랫선에 맞춤(`drawn_eyes.fit_smile_line`, 겹선 방지)
 - [x] 캡슐 플레이어 `engine/player.js` (반응표 v2, 카메라 값 Live2D ID)
 - [x] 의상(상의) 교체: 옷 그림 → GPT 입히기 → see-through → 레이어 바꿔 끼우기, 뷰어 👕 버튼·`player.setOutfit`
-- [ ] v2용 업로드 화면, 캡슐 연동(플레이어, 카메라 추적, 반응표)
+- [x] 캡슐에 올리기: 버킷 업로드 + 백엔드 관리용 API 등록 + 메이트에 붙이기 (Backend_lab ADR 0033)
+- [ ] 캡슐 프런트에 플레이어 넣기(`format = ALIVING2D_V2`이면 engine.js·player.js), 카메라 추적
 
 ## 캡슐 연동 메모
 - v2 묶음은 Cubism `.moc3`가 아니라 자체 형식이라, 캡슐 프런트는 `engine/engine.js`(WebGL2)로 그려야 함. `modelJsonUrl`은 묶음의 `model.json`.
 - 엔진의 `set/get`이 Live2D 표준 ID(`ParamAngleX/Y/Z`, `ParamEyeLOpen/ROpen`, `ParamMouthOpenY`, `ParamBodyAngleX` …)를 Live2D 단위로 받음(`CapsuleV2.LIVE2D`) → 기존 추적 코드 그대로. 팔은 `model.ARMS` + `tracking.js armParams`.
 - 프런트는 `engine.js` + `player.js`만 넣으면 됨: `CapsuleV2Player.create(canvas, modelJsonUrl, {reactions})`, 매 프레임 `track({...})`, 반응이 오면 `react(trigger_type, intensity)`.
 - 반응: `live2d_reaction_maps`의 motion · expression 이름 = 묶음의 `motions[].name` · `expressions[].name` (기본표 `engine/reactions.default.json`).
+- 모델 등록: 새 모델 기본 형식은 `ALIVING2D_V2`(백엔드 DB 기본값, 2026-11-24). 등록은 SQL·마이그레이션이 아니라 '캡슐에 올리기' → 관리용 API(ADR 0033). 아바타는 Cubism 유지, 말포이는 일단 Cubism.
 
 ## 관련 프로젝트
 - **캡슐 백엔드**: `C:\Users\kkcc4\IdeaProjects\Backend_lab` (Spring). Live2D 모양의 계약: 모델은 `modelJsonUrl` + `scale`/`offsetX`/`offsetY`, 모션 `{group, file}`, 표정 `{name, file}`. 반응별 표정·모션은 DB(`live2d_reaction_maps`). 프론트는 카메라로 사용자의 얼굴과 손(손목 → 팔)을 매 프레임 따라 한다(`docs/specs/api.md` 18번).
