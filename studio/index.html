@@ -578,12 +578,11 @@
       up.append(p, ch);
     } else if (c.backend && c.backend.ready) {
       // the first upload makes this job's mate (once); later uploads only swap its model
-      const [wb, mnm] = field('메이트 이름 (앱에 나오는 이름, 처음 한 번만)', 'text', j.name || '', '');
-      const [wc, mol] = field('한 줄 소개', 'text', '', '');
-      up.append(wb, wc);
+      const [wb, mnm] = field('새 메이트 이름 (앱에 나오는 이름, 처음 한 번만)', 'text', j.name || '', '');
+      up.append(wb);
       pick = () => {
         if (!mnm.value.trim()) { toast('메이트 이름을 넣어 주세요'); return null; }
-        return { mateName: mnm.value.trim(), oneLiner: mol.value.trim() };
+        return { mateName: mnm.value.trim() };
       };
     }
     const go = el('button', 'btn primary', target.mateId ? '올리기 ⤒' : '올리고 메이트에 붙이기 ⤒'); go.disabled = !c.ready;
