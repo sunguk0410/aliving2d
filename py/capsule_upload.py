@@ -177,12 +177,6 @@ def payload(bundle, prefix, scale=1.0, offset=(0, 0)):
             'reactions': reacts}
 
 
-def mates():
-    """The backend's mates (GET /internal/content/mates): [{id, name, oneLiner, modelId, modelPath, modelFormat,
-    comingSoon, active}]"""
-    return _api('GET', '/internal/content/mates', None)
-
-
 def _api(method, path, body):
     c = _conf()
     if not (c.get('api') and c.get('token')):

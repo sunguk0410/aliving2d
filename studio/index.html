@@ -511,10 +511,6 @@
     const d = await getJson(`/api/v2/jobs/${j.id}/capsule`);
     if (showSteps !== 'capsule' || sel !== j.id) return;
     const c = (d && d.capsule) || cfg.capsule || {}, ups = (d && d.uploads) || [];
-    // the backend's mates, to pick one (GET /internal/content/mates); none if the backend is older or not set
-    const mr = c.backend && c.backend.ready && !(d && d.target && d.target.mateId) ? await getJson('/api/capsule/mates') : null;
-    const mateList = (mr && mr.mates) || null;
-    if (showSteps !== 'capsule' || sel !== j.id) return;
     const field = (label, type, val, ph) => {
       const w = el('label', 'fld'); w.append(el('span', null, label));
       const i = el('input'); Object.assign(i, { type, value: val || '', placeholder: ph || '', autocomplete: 'off', spellcheck: false });
@@ -581,20 +577,12 @@
       };
       up.append(p, ch);
     } else if (c.backend && c.backend.ready) {
-      const wa = el('label', 'fld'); wa.append(el('span', null, '어느 메이트로 (처음 한 번만 고름)'));
-      const sel_ = el('select'); sel_.append(new Option('새 메이트로 만들기', ''));
-      for (const x of mateList || []) {
-        const tag = [x.modelFormat === 'ALIVING2D_V2' ? 'Aliving2D' : x.modelFormat || '모델 없음', x.modelPath, x.comingSoon ? '준비 중' : '', x.active ? '' : '비활성'].filter(Boolean).join(' · ');
-        sel_.append(new Option(`${x.name} (#${x.id}) — ${tag}`, x.id));
-      }
-      wa.append(sel_);
-      const [wb, mnm] = field('새 메이트 이름', 'text', j.name || '', '');
-      const [wc, mol] = field('새 메이트 한 줄 소개', 'text', '', '');
-      const sync = () => { wb.hidden = wc.hidden = !!sel_.value; }; sel_.onchange = sync; sync();
-      up.append(wa, wb, wc);
+      // the first upload makes this job's mate (once); later uploads only swap its model
+      const [wb, mnm] = field('메이트 이름 (앱에 나오는 이름, 처음 한 번만)', 'text', j.name || '', '');
+      const [wc, mol] = field('한 줄 소개', 'text', '', '');
+      up.append(wb, wc);
       pick = () => {
-        if (sel_.value) { const x = (mateList || []).find(m => String(m.id) === sel_.value); return { mateId: Number(sel_.value), mateName: x ? x.name : '' }; }
-        if (!mnm.value.trim()) { toast('새 메이트 이름을 넣어 주세요'); return null; }
+        if (!mnm.value.trim()) { toast('메이트 이름을 넣어 주세요'); return null; }
         return { mateName: mnm.value.trim(), oneLiner: mol.value.trim() };
       };
     }
@@ -606,7 +594,7 @@
       if (!/^[a-z0-9][a-z0-9_-]{0,39}$/.test(name)) { toast('폴더 이름은 영문 소문자·숫자·_·- 로'); return; }
       const mate = pick ? pick() : null;
       if (pick && !mate) return;
-      const who = target.mateId ? `메이트 '${target.mateName || target.mateId}'의 모델이 새 버전으로 바뀝니다` : mate ? (mate.mateId ? `메이트 '${mate.mateName}'의 모델이 이 모델로 바뀝니다` : `새 메이트 '${mate.mateName}'이(가) 앱에 생깁니다`) : '';
+      const who = target.mateId ? `메이트 '${target.mateName || target.mateId}'의 모델이 새 버전으로 바뀝니다` : mate ? `새 메이트 '${mate.mateName}'이(가) 앱에 생깁니다` : '';
       if (!confirm(`버킷 live2d-model/${name}/ 에 새 버전으로 올릴까요?${who ? '\n' + who + ' (실제 서비스에 바로 반영)' : ''}`)) return;
       go.disabled = true; st.textContent = '올리는 중… (파일 수십 개, 몇 초~수십 초)';
       const r = await fetch(`/api/v2/jobs/${j.id}/capsule`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, mate }) });
@@ -622,7 +610,7 @@
       const now = el('button', 'btn', `올리지 않고 지금 버전(v${last.version})만 붙이기`);
       now.onclick = async () => {
         const mate = pick(); if (!mate) return;
-        if (!confirm(mate.mateId ? `메이트 '${mate.mateName}'의 모델을 v${last.version}로 바꿀까요?` : `새 메이트 '${mate.mateName}'을(를) 만들고 v${last.version}를 붙일까요? (실제 서비스에 바로 반영)`)) return;
+        if (!confirm(`새 메이트 '${mate.mateName}'을(를) 만들고 v${last.version}를 붙일까요? (실제 서비스에 바로 반영)`)) return;
         now.disabled = true;
         const r = await fetch(`/api/v2/jobs/${j.id}/capsule/mate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ folder: last.name, version: last.version }, mate)) });
         const x = await r.json().catch(() => ({}));
