@@ -44,11 +44,13 @@ def skin_around(face_rgb, known, region, sigmas=(3, 6, 12, 24, 48)):
     return out
 
 
-# eyeSmile up to about half: the open eye's lids lift a little (a gentle smile). Past that the deformed lids only
-# look odd (the eye corners bend), so the drawn ^ ^ takes over soon after: 0.45 - 0.6, the lids already shut by
-# then (SMILE_SHUT: their eyeSmile 1 keyform is reached at 0.6)
-SMILE_FADE = (0.45, 0.6)
-SMILE_SHUT = 0.6
+# eyeSmile up to about half: a gentle smile on the open eye, the artisan's way - the cheek pushes the lower lid up
+# into a curve (a half moon) and the upper lid hardly moves (SMILE_MILD: how far each goes toward the ^ ^ line,
+# reached at SMILE_MILD_AT and held). Closing the deformed lids all the way only looks odd (the eye corners bend,
+# the upper lid drops = sleepy), so past that the drawn ^ ^ takes over in a short cut (SMILE_FADE)
+SMILE_FADE = (0.45, 0.53)
+SMILE_MILD_AT = 0.45
+SMILE_MILD = {'upper': 0.12, 'lower': 0.45}
 
 
 def add_drawn_eyes(rig, src_path, drawn_path, param='eyeSmile', name='smileeye', fade=SMILE_FADE, grid=24):
