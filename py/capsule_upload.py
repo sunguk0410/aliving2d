@@ -127,7 +127,9 @@ def bundle_files(bundle):
 
 
 def upload(bundle, name, progress=None):
-    """Uploads the bundle to <name>/v<next>/. Returns {name, version, prefix, url, files}."""
+    """Uploads the bundle to <name>/v<next>/. Returns {name, version, prefix, url, files}.
+    All or nothing: model.json goes last (a folder without it is never a model), and if any file fails the files
+    already sent are deleted again before the error is raised."""
     if not NAME.fullmatch(name or ''):
         raise ValueError('이름은 영문 소문자·숫자·_·- (예: malfoy)')
     if not os.path.exists(os.path.join(bundle, 'model.json')):
@@ -135,19 +137,38 @@ def upload(bundle, name, progress=None):
     bucket = _conf().get('bucket', BUCKET)
     v = (max(versions(name, bucket), default=0)) + 1
     prefix = f'{name}/v{v}/'
-    files = bundle_files(bundle)
-    for i, (rel, full) in enumerate(files):
-        with open(full, 'rb') as f:
-            data = f.read()
-        ctype = mimetypes.guess_type(rel)[0] or 'application/octet-stream'
-        if rel.endswith('.json'):
-            ctype = 'application/json'
-        _req('POST', f'/storage/v1/object/{bucket}/{prefix}{rel}', data, ctype,
-             {'x-upsert': 'false', 'cache-control': '31536000'})    # a version folder never changes
-        if progress:
-            progress(i + 1, len(files))
-    return {'name': name, 'version': v, 'prefix': prefix, 'files': len(files),
+    files = sorted(bundle_files(bundle), key=lambda f: f[0] == 'model.json')
+    sent = []
+    try:
+        for i, (rel, full) in enumerate(files):
+            with open(full, 'rb') as f:
+                data = f.read()
+            ctype = mimetypes.guess_type(rel)[0] or 'application/octet-stream'
+            if rel.endswith('.json'):
+                ctype = 'application/json'
+            _req('POST', f'/storage/v1/object/{bucket}/{prefix}{rel}', data, ctype,
+                 {'x-upsert': 'false', 'cache-control': '31536000'})    # a version folder never changes
+            sent.append(prefix + rel)
+            if progress:
+                progress(i + 1, len(files))
+    except BaseException:
+        remove(sent, bucket)
+        raise
+    return {'name': name, 'version': v, 'prefix': prefix, 'files': len(files), 'paths': sent,
             'url': cdn_base(_conf()['url'], bucket) + '/' + prefix + 'model.json'}
+
+
+def remove(paths, bucket=None):
+    """Deletes files from the bucket (undoing an upload). Best effort: returns what could not be deleted."""
+    bucket = bucket or _conf().get('bucket', BUCKET)
+    left = list(paths)
+    for i in range(0, len(left), 100):
+        chunk = left[i:i + 100]
+        try:
+            _req('DELETE', f'/storage/v1/object/{bucket}', {'prefixes': chunk})
+        except Exception:  # noqa: BLE001 - reported to the caller
+            return left[i:]
+    return []
 
 
 # ---------------------------------------------------------------- the backend's content admin API (ADR 0033)

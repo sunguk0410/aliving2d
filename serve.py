@@ -558,8 +558,13 @@ class Handler(SimpleHTTPRequestHandler):
         if C.info()['backend']['ready']:              # registered in the backend's database (ADR 0033)
             try:
                 res['modelId'] = C.register(str(bundle), res['prefix'], scale=scale)['modelId']
-            except Exception as err:  # noqa: BLE001 - the upload is done: keep its record whatever went wrong
-                res['registerError'] = f'{type(err).__name__}: {err}'
+            except Exception as err:  # noqa: BLE001 - not registered: the upload is undone too (all or nothing)
+                left = C.remove(res['paths'])
+                msg = f'백엔드 등록 실패 - 올린 파일도 지웠습니다: {err}'
+                if left:
+                    msg += f' (지우지 못한 파일 {len(left)}개: {res["prefix"]})'
+                return self._json({'error': msg}, 400)
+        res.pop('paths', None)
         if res.get('modelId') and (capsule_target(d) or got.get('mate')):   # on the job's mate, by itself
             try:
                 capsule_attach(C, d, res, got.get('mate'))
