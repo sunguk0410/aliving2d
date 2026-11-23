@@ -603,22 +603,6 @@
       toast(x.mateId ? `${name}/v${x.version} 올림 · 메이트 #${x.mateId}에 붙음` : `${name}/v${x.version} 에 올렸습니다`); memo.insp = null; inspCapsule(j);
     };
     up.append(go, st);
-    // the latest upload is not on a mate yet (uploaded before a mate was chosen): put it on now, without uploading again
-    const last = ups[0];
-    if (!target.mateId && pick && last && last.modelId && !last.mateId) {
-      const now = el('button', 'btn', `올리지 않고 지금 버전(v${last.version})만 붙이기`);
-      now.onclick = async () => {
-        const mate = pick(); if (!mate) return;
-        if (!confirm(`새 메이트 '${mate.mateName}'을(를) 만들고 v${last.version}를 붙일까요? (실제 서비스에 바로 반영)`)) return;
-        now.disabled = true;
-        const r = await fetch(`/api/v2/jobs/${j.id}/capsule/mate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ folder: last.name, version: last.version }, mate)) });
-        const x = await r.json().catch(() => ({}));
-        now.disabled = false;
-        if (!r.ok) { toast(x.error || '붙이지 못했습니다'); return; }
-        toast(`메이트 #${x.mateId}에 붙였습니다`); memo.insp = null; inspCapsule(j);
-      };
-      up.append(now);
-    }
     // what was uploaded
     const hist = el('div', 'sec');
     hist.append(el('h3', null, `올린 버전 ${ups.length}`));
