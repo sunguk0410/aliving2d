@@ -486,6 +486,22 @@
     $('inspBody').replaceChildren(sec);
   }
 
+  // a bucket folder name from the model's name: Korean romanized (Revised Romanization, syllable by syllable:
+  // 채린 → chaerin, 수아 → sua), anything else lower-cased, only a-z 0-9 _ - kept (Supabase keys, ADR 0024)
+  const RR_I = ['g', 'kk', 'n', 'd', 'tt', 'r', 'm', 'b', 'pp', 's', 'ss', '', 'j', 'jj', 'ch', 'k', 't', 'p', 'h'];
+  const RR_V = ['a', 'ae', 'ya', 'yae', 'eo', 'e', 'yeo', 'ye', 'o', 'wa', 'wae', 'oe', 'yo', 'u', 'wo', 'we', 'wi', 'yu', 'eu', 'ui', 'i'];
+  const RR_F = ['', 'k', 'k', 'k', 'n', 'n', 'n', 't', 'l', 'k', 'm', 'l', 'l', 'l', 'p', 'l', 'm', 'p', 'p', 't', 't', 'ng', 't', 't', 'k', 't', 'p', 't'];
+  const folderName = name => {
+    let out = '';
+    for (const ch of String(name || '')) {
+      const c = ch.codePointAt(0) - 0xAC00;
+      if (c >= 0 && c < 11172) out += RR_I[Math.floor(c / 588)] + RR_V[Math.floor(c % 588 / 28)] + RR_F[c % 28];
+      else out += ch.toLowerCase();
+    }
+    out = out.replace(/[^a-z0-9_-]+/g, '-').replace(/^[-_]+|[-_]+$/g, '').replace(/-{2,}/g, '-').slice(0, 40);
+    return /^[a-z0-9]/.test(out) ? out : '';
+  };
+
   // ---------- 캡슐에 올리기 (py/capsule_upload.py): Supabase Storage <name>/v<n>/ + the SQL for the backend ----------
   async function inspCapsule(j) {
     $('inspHead').innerHTML = '<h2>캡슐에 올리기</h2><p>모델 묶음(model.json · 파츠 · 표정 · 모션)을 Supabase 버킷 <code>live2d-model/&lt;이름&gt;/v&lt;번호&gt;/</code>에 올리고(덮어쓰지 않고 새 버전 폴더), 캡슐 백엔드의 관리용 API로 등록합니다. 그다음 메이트에 붙이면 앱에 나옵니다.</p>';
@@ -545,7 +561,7 @@
     // the upload
     const up = el('div', 'sec');
     up.append(el('h3', null, '올리기'));
-    const guess = (ups[0] && ups[0].name) || (/^[a-z0-9_-]+$/i.test(j.name || '') ? j.name.toLowerCase() : '');
+    const guess = (ups[0] && ups[0].name) || folderName(j.name) || folderName(j.id);   // the model's name (the picture's file name until renamed)
     const [w3, nm] = field('폴더 이름 (영문 소문자·숫자·_·-)', 'text', guess, '예: malfoy');
     const go = el('button', 'btn primary', '올리기 ⤒'); go.disabled = !c.ready;
     const st = el('p', 'hint');
