@@ -92,7 +92,11 @@ def _req(method, path, body=None, ctype='application/json', extra=None):
     if not (c.get('url') and c.get('key')):
         raise RuntimeError('Supabase 주소와 키를 먼저 넣어 주세요')
     data = json.dumps(body).encode() if isinstance(body, (dict, list)) else body
-    h = {'Authorization': 'Bearer ' + c['key'], 'apikey': c['key'], 'Content-Type': ctype}
+    # new secret keys (sb_secret_…) are not JWTs: only in the apikey header (the gateway turns them into the
+    # service role); the legacy service_role key (a JWT) goes in both
+    h = {'apikey': c['key'], 'Content-Type': ctype}
+    if not c['key'].startswith('sb_'):
+        h['Authorization'] = 'Bearer ' + c['key']
     h.update(extra or {})
     r = urllib.request.Request(c['url'] + path, data=data, method=method, headers=h)
     try:

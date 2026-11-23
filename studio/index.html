@@ -509,7 +509,7 @@
     const showForm = () => {
       conn.replaceChildren(el('h3', null, 'SUPABASE'));
       const [w1, u] = field('프로젝트 주소', 'text', c.url, 'https://<프로젝트>.supabase.co');
-      const [w2, k] = field('service_role 키', 'password', '', c.hint ? `지금: ${c.hint} (비우면 그대로)` : 'eyJ...');
+      const [w2, k] = field('Secret key (sb_secret_…)', 'password', '', c.hint ? `지금: ${c.hint} (비우면 그대로)` : 'sb_secret_...');
       const sv = el('button', 'btn primary', '저장');
       sv.onclick = async () => {
         const body = { url: u.value }; if (k.value) body.key = k.value;
@@ -518,7 +518,7 @@
         if (!r.ok) { toast(x.error || '저장하지 못했습니다'); return; }
         cfg.capsule = x; memo.insp = null; inspCapsule(j);
       };
-      conn.append(w1, w2, sv, el('p', 'hint', 'Supabase 대시보드 → Project Settings → API 의 service_role 키. 이 PC(.local/supabase.json)에만 저장되고 화면에는 끝 4자리만 보입니다.'));
+      conn.append(w1, w2, sv, el('p', 'hint', 'Supabase → Project Settings → API Keys 의 Secret keys (sb_secret_…, 예전 화면이면 service_role). 주소는 Project Settings → Data API 의 Project URL. 이 PC(.local/supabase.json)에만 저장되고 화면에는 끝 4자리만 보입니다.'));
     };
     if (!c.ready) showForm();
     // the backend's content admin API (Backend_lab ADR 0033)
