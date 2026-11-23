@@ -5,7 +5,7 @@
  *   <script src=".../engine/player.js"></script>
  *   const p = await CapsuleV2Player.create(canvas, modelJsonUrl, { reactions: tableOrUrl });
  *   p.react('GREETING');                 // live2d_reaction_maps trigger (+ intensity 1..3)
- *   p.setExpression('smile'); p.playMotion('nod'); p.talk(1500);
+ *   p.setExpression('삐짐'); p.talk(1500);
  *   p.track({ ParamAngleX: 12, ParamEyeLOpen: 0.8, ... })   // camera values, Live2D IDs or v2 IDs, every frame
  *   p.trackArms({ armLX, armLY, armRX, armRY })              // engine/tracking.js armParams(p.model, rel)
  *   p.lookAt(x, y)                        // -1..1, when there is no camera (mouse, idle wandering)
@@ -47,6 +47,9 @@
       this.defaults = Object.fromEntries(json.params.map(p => [p.id, p.default ?? 0]));
       this.exprIds = new Set((json.expressions || []).flatMap(e => Object.keys(e.params)));
       this.expr = {}; this.exprFrom = {}; this.exprStart = -1;
+      // an expression's pose ('add': head / body offsets, Live2D's Add blend): added on top of whatever moves the
+      // head this frame (tracking, gaze, idle, motions) and taken off again before the next frame
+      this.pose = {}; this.poseFrom = {}; this.poseNow = {};
       this.motion = null; this.queue = [];
       this.idleMo = (json.motions || []).find(x => x.group === 'Idle') || null;
       this.idleW = 0; this.idleLast = {};
@@ -78,11 +81,16 @@
     }
 
     setExpression(name) {
-      const e = (this.model.json.expressions || []).find(x => x.name === name);
+      // by name, or by the Korean label the capsule backend sends (live2d_expressions.name = '삐짐' …); a user
+      // expression (listed after the presets) wins over a preset with the same label
+      const list = this.model.json.expressions || [];
+      const e = list.find(x => x.name === name) || [...list].reverse().find(x => x.label === name);
       if (!e && name && name !== 'neutral') return false;
       const m = this.model;
       this.exprFrom = Object.fromEntries([...this.exprIds].map(id => [id, id.startsWith('eyeOpen') ? (this.expr[id] ?? 1) : m.params[id]]));
       this.expr = e ? e.params : {};
+      this.poseFrom = { ...this.poseNow };
+      this.pose = (e && e.add) || {};
       this.exprStart = performance.now();
       return true;
     }
@@ -115,7 +123,7 @@
     /** the reaction table: object (engine/reactions.default.json v2) or URL */
     async setReactions(tableOrUrl) {
       const t = typeof tableOrUrl === 'string' ? await (await fetch(tableOrUrl)).json() : tableOrUrl;
-      if (!t || t.version !== 2) throw new Error('reaction table version 2 expected');
+      if (!t || !(t.version >= 2)) throw new Error('reaction table version 2+ expected');
       this.table = t;
       return t;
     }
@@ -145,6 +153,7 @@
 
     frame(now) {
       const m = this.model, P = m.params, o = this.opts;
+      for (const [id, v] of Object.entries(this.poseNow)) if (id in P) m.set(id, P[id] - v);   // last frame's pose off
       const camOn = now - this.trackedAt < 500;
       // 1. tracking, or looking somewhere by itself
       if (camOn) {
@@ -228,6 +237,15 @@
           }
         }
       }
+      // 5b. the expression's pose, on top (eased in over half a second)
+      const pt = this.exprStart < 0 ? 1 : Math.min(1, (now - this.exprStart) / 500), pz = ease(pt);
+      const poseNow = {};
+      for (const id of new Set([...Object.keys(this.poseFrom), ...Object.keys(this.pose)])) {
+        if (!(id in P)) continue;
+        const from = this.poseFrom[id] ?? 0, v = from + ((this.pose[id] ?? 0) - from) * pz;
+        if (Math.abs(v) > 1e-5) { m.set(id, P[id] + v); poseNow[id] = v; }
+      }
+      this.poseNow = poseNow;
       // 6. the outfit cross-fade (the weights of the two outfits sum to 1 all the way)
       if (this.fit) {
         const u = Math.min(1, (now - this.fit.start) / this.fit.ms), e = ease(u);

@@ -116,6 +116,23 @@ def disp_head_z(P, F, v, R):
     return np.stack([nx - x, ny - y], -1)
 
 
+def add_head_tilt(specs, F, R):
+    """angleZ alone (the head tilts about the top of the neck), for a model whose body stays still: an expression
+    or the camera can tilt the head without the 'body' extra."""
+    for s in specs:
+        # the body and what is worn on it stay (the arms, the tie at the collar too); the head and the hair tilt
+        if s.get('bones') or s['name'].startswith(('topwear', 'bottomwear', 'legwear', 'handwear', 'neckwear', 'objects')):
+            continue
+        k, ox, oy = s.get('xf') or (1.0, 0.0, 0.0)
+        G = s['warp'].rest
+        P = np.stack([ox + k * G[..., 0], oy + k * G[..., 1]], -1)
+        z = np.zeros_like(G, np.float32)
+        keys = dict(s['keys'])
+        keys['angleZ'] = {v: ((disp_head_z(P, F, v, R) / k).astype(np.float32) if v else z) for v in (-1.0, -0.5, 0.0, 0.5, 1.0)}
+        s['keys'] = keys
+    return specs
+
+
 def add_body_keys(specs, F, R=None):
     """Adds bodyX / bodyY / bodyZ / breath keyforms to every part spec (export_bundle.part_spec dicts)."""
     for s in specs:

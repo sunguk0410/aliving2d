@@ -1,39 +1,28 @@
 {
   "format": "capsule-reactions",
-  "version": 2,
-  "_comment": "v2: expressions and motions are named, their content lives in each model bundle (model.json expressions / motions, expressions/<name>.exp3.json, motions/<name>.motion3.json; py/face_expr.py, py/motions.py). reactions = Capsule trigger_type -> candidates: motion, expression (held for `hold` ms, then `then` or neutral), talk = ms of talking (mouth) after the motion, intensity 1 눈치 / 2 말 걸기 / 3 서운함, weight = random pick weight.",
+  "version": 3,
+  "_comment": "v3 (2026-11-23): the capsule backend's table, the same rows - Backend_lab src/main/resources/db/seed/R__demo_content.sql live2d_reaction_maps (model 1). The backend sends the expression name itself in the app (reaction.expression = '삐짐' ...); this file is for trying a model without the backend (viewer '반응 시험', the export's index.html). expression = the Korean name (live2d_expressions.name = model.json expressions[].label, the player finds it by label); hold = ms before going back to neutral (the backend does not say: a front-end choice); talk = ms of talking (the mouth). Keep this in step with the backend seed.",
   "reactions": {
-    "GREETING": [
-      { "motion": "wave", "expression": "smile", "hold": 3000, "talk": 1200 }
-    ],
-    "FOCUS_START": [
-      { "motion": "nod", "expression": "smile", "hold": 1600 },
-      { "motion": "perkUp", "expression": "determined", "hold": 1800 }
-    ],
-    "GAZE_AWAY": [
-      { "intensity": 1, "motion": "glance", "expression": "doubt", "hold": 2000 },
-      { "intensity": 2, "motion": "tiltTalk", "expression": "troubled", "hold": 2400 },
-      { "intensity": 3, "motion": "sad", "expression": "pout", "hold": 3000 }
-    ],
+    "GREETING": [{ "expression": "웃음", "hold": 3000, "talk": 1200 }],
     "AWAY": [
-      { "intensity": 1, "motion": "lookAround", "expression": "troubled", "hold": 3200 },
-      { "intensity": 2, "motion": "lookAround", "expression": "troubled", "hold": 3200, "talk": 1200 },
-      { "intensity": 3, "motion": "turnAway", "expression": "sad", "hold": 2800 }
+      { "intensity": 1, "expression": "경멸", "hold": 2500 },
+      { "intensity": 2, "expression": "삐짐", "hold": 3000 },
+      { "intensity": 3, "expression": "삐짐", "hold": 3500 }
     ],
-    "RETURN": [
-      { "intensity": 1, "motion": "perkUp", "expression": "smile", "hold": 1600 },
-      { "intensity": 2, "motion": "doubleNod", "expression": "joy", "hold": 1800, "talk": 1000 },
-      { "intensity": 3, "motion": "turnAway", "expression": "pout", "then": "smile", "hold": 2600 }
-    ],
-    "LONG_FOCUS": [
-      { "motion": "cheer", "expression": "laugh", "hold": 2400 },
-      { "motion": "doubleNod", "expression": "joy", "hold": 2000 },
-      { "motion": "clap", "expression": "joy", "hold": 3000 }
-    ],
-    "IDLE": [
-      { "motion": "stretch", "weight": 1 },
-      { "expression": "sleepy", "hold": 2500, "weight": 2 },
-      { "motion": "think", "expression": "thinking", "hold": 3600, "weight": 1 }
-    ]
+    "RETURN": [{ "expression": "웃음", "hold": 2500 }],
+    "BREAK": [{ "expression": "행복", "hold": 3000 }],
+    "BREAK_END": [{ "expression": "집중", "hold": 3000 }],
+    "DROWSY": [{ "expression": "하품", "hold": 2500 }],
+    "YAWN": [{ "expression": "하품", "hold": 2500 }],
+    "WAVE": [{ "expression": "웃음", "hold": 2500 }],
+    "HEAD_TURN": [{ "expression": "경멸", "hold": 2500 }],
+    "삐짐": [{ "expression": "삐짐", "hold": 3000 }],
+    "행복": [{ "expression": "행복", "hold": 3000 }],
+    "경멸": [{ "expression": "경멸", "hold": 3000 }],
+    "하품": [{ "expression": "하품", "hold": 3000 }],
+    "화남": [{ "expression": "화남", "hold": 3000 }],
+    "웃음": [{ "expression": "웃음", "hold": 3000 }],
+    "수줍음": [{ "expression": "수줍음", "hold": 3000 }],
+    "집중": [{ "expression": "집중", "hold": 3000 }]
   }
 }

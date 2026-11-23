@@ -215,11 +215,18 @@ def motions(has_arms=True):
     return M
 
 
-def write_motions(out, param_ids, has_arms):
+# what a model carries (2026-11-23, the user): only the always-on idle and the mouth for talking (player.talk);
+# the made-up gestures (nod, shake, bow …) are not part of the model
+KEEP = ('idle', 'talk')
+
+
+def write_motions(out, param_ids, has_arms, keep=KEEP):
     """motions/<name>.motion3.json (Live2D motion3, linear segments) + the list for model.json."""
     os.makedirs(os.path.join(out, 'motions'), exist_ok=True)
     listed = []
     for name, (label, group, dur, loop, curves) in motions(has_arms).items():
+        if keep is not None and name not in keep:
+            continue
         curves = {k: v for k, v in curves.items() if k in param_ids}
         if not curves:
             continue
@@ -236,4 +243,8 @@ def write_motions(out, param_ids, has_arms):
                        'Curves': mc}, f, ensure_ascii=False)
         listed.append(dict(name=name, label=label, group=group, file=fn, duration=dur, loop=loop,
                            curves={k: [[round(t, 4), round(v, 4)] for t, v in ks] for k, ks in curves.items()}))
+    made = {os.path.basename(x['file']) for x in listed}
+    for f in os.listdir(os.path.join(out, 'motions')):      # files of motions an earlier build had
+        if f.endswith('.motion3.json') and f not in made:
+            os.remove(os.path.join(out, 'motions', f))
     return listed

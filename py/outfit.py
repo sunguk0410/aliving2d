@@ -151,9 +151,9 @@ def parts(psd, png, size, skip, has_arms=False, grid=60, base=None):
     if tuple(rig.size) != tuple(size):
         return {}
     uncover(rig, png)
-    from source_paint import FUSED, clear_rim
+    from source_paint import FUSED, FUSED_ARMS, clear_rim
     clear_rim(rig, png, behind_rig=base)                # the model's hair is the base picture's
-    paint_from_source(rig, png, order_rank, fuse=() if has_arms else FUSED)
+    paint_from_source(rig, png, order_rank, fuse=FUSED_ARMS if has_arms else FUSED)
     clear_fringe(rig, png)
     names = [n for n in SWAP if not (has_arms and n == 'handwear')]
     got = {p.name: p for p in rig.parts if p.name in names}

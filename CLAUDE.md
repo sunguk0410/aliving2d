@@ -23,16 +23,16 @@
 | `py/eye_parts.py` | 눈동자 원 완성, 동공·하이라이트 분리 |
 | `py/eyes_rig.py` | 시선 `eyeX/eyeY` (흰자로 클립, 하이라이트는 절반만, 좌우는 눈꼬리 가까이까지 홍채 반지름 0.6~1.0배, 위아래 0.3배) |
 | `py/blink_rig.py` | 깜빡임 `eyeOpenL/R`, 웃는 눈 `eyeSmile`: 피부 눈꺼풀(얼굴 레이어 픽셀, 속눈썹과 같은 격자, 흰자보다 3px 큰 마스크로 클립), 속눈썹 위·아래·쌍꺼풀(`split_lashes_corners`, `follow_line`) |
-| `py/drawn_eyes.py` | 그린 웃는 눈: GPT ^ ^ 그림의 선만(진한 씨앗에서 키워 통째로, 앞머리 자리는 제외) + 피부: 원본이 보여 주는 곳은 모델 얼굴, 뜬 눈에 가려졌던 곳은 그림의 피부를 모델 색조로 맞춰(차이를 부드럽게 퍼뜨림, 이음새 없음), `eyeSmile` 0.8~0.97에서 나타남 |
+| `py/drawn_eyes.py` | 그린 웃는 눈: GPT ^ ^ 그림의 선만(진한 씨앗에서 키워 통째로, 앞머리 자리는 제외) + 피부: 원본이 보여 주는 곳은 모델 얼굴, 뜬 눈에 가려졌던 곳은 그림의 피부를 모델 색조로 맞춰(차이를 부드럽게 퍼뜨림, 이음새 없음), `eyeSmile` 0.45~0.6에서 나타남(그 위로는 변형 눈꺼풀 대신 그린 ^ ^, `SMILE_FADE`·`SMILE_SHUT`) |
 | `py/mouth_rig.py` | 입 `mouthOpen`, `mouthForm`: GPT 입 벌린 그림 → 입 마스크 + 입 안(입술까지 통째로 한 파츠, 그림의 피부색·모델보다 밝은 픽셀은 빼고 모델 얼굴이 보이게). 다물 때 입술은 모양 그대로 움직이고 사이의 어두운 입 안(열마다)만 접힘, 렌즈 모양 중간 키폼, 다문 입 폭의 1.15배로 맞춤. 벌린 입이 0.01~0.04에 먼저 깔리고 다문 입이 그 위에서 0.04~0.07에 사라짐 |
 | `py/eyewhite_fill.py` | see-through가 흰자 레이어를 안 주면 그려 넣기: 눈동자 중심 위의 가장 가까운 선(위 속눈썹)과 아래 첫 선(아래 속눈썹) 사이 + 눈동자, 색은 원본의 흰 부분을 부드럽게 퍼뜨림 |
 | `py/source_paint.py` | 쉬는 상태에서 보이는 픽셀은 원본 그림 색으로 다시 칠함 (see-through 다시 그리기 오류 보정), 가려진 뒷머리는 머리카락 그림자 색(`shade_hidden`), 윤곽선만 있는 속 빈 얼굴 레이어는 피부로 채움(`fill_hollow_face`, 보이는 곳은 원본 색, 눈·입·앞머리 밑과 윤곽선 옆은 주변 피부색) |
 | `py/neck_rig.py` | 목(장인 방식): 목은 셔츠 위(원본에서 앞깃이 목 앞에 보이는 곳만 목에서 잘라냄), 턱 위로 숨는 부분은 턱 밑 목 너비 그대로 긴 기둥, 그 숨는 부분은 열마다 바로 아래 원본 턱 그림자 색을 이어 칠함(`shade_neck`, 원본 색 다시 칠하기 뒤). 따로 움직이는 목 그림자 파츠는 어색해서 쓰지 않음 |
 | `py/hair_cover.py` | 귀는 머리 옆의 파츠(머리와 같이 움직임), 머리카락이 덮음. **그림 두 장**: GPT '귀 덮은 머리' 그림(머리 크롭에 정렬)을 see-through로 한 번 더 나눠 앞머리는 그쪽 PSD(그 그림 색), 귀·얼굴은 원래 PSD. 그 PSD가 없으면 귀 자리만 GPT 그림으로 덧칠, 그것도 없으면 see-through 머리카락. **귀 덮은 머리는 귀가 머리 다발 사이로 엿보일 때만** 씀(`ear_peek` ≥ `PEEK` 0.08, 귀가 드러나 있거나 이미 가려진 그림은 원본 머리), 작업 옵션 `earCover`(true/false, 없으면 자동, 대시보드 '귀 덮은 머리' 단계에서 선택) |
 | `py/hair_rig.py` | 머리카락 흔들림: 레이어는 자르지 않음(사용자 결정, 머리결대로 못 자르면 통째로). 폭을 따라 겹치는 흔들림 구역(합이 1) + 구역마다 두 단 진자 물리 |
-| `py/face_expr.py` | 표정: 눈썹 `browLY/RY`·`browLAngle/RAngle`, 눈동자 크기 `eyeBall`, 입 너비 `mouthWide`(모음 `VOWELS` 아·이·우·에·오 = 벌림·모양·너비 조합, model.json `vowels`), 효과 파츠(홍조 `cheek`, 눈물 `tear`, 어두운 세로선 `gloom`, 땀 `sweat`, 분노 마크 `anger`, 반짝 `sparkle`, 하트 눈 `heartEyes`, 흰 눈 `blankEyes`), 앞머리 위 반투명 눈썹, 표정 프리셋 27개 `EXPRESSIONS` → `expressions/*.exp3.json` |
-| `py/motions.py` | 모션 20개(대기·말하기·끄덕·두 번 끄덕·힐끔·갸웃하며 말하기·두리번·반짝 깨기·고개 돌리기·도리도리·인사·시무룩·깜짝·손 흔들기·만세·박수·기지개·생각·수줍음·신남) → `motions/*.motion3.json` (Live2D motion3, 선형 구간). 팔을 머리 위로 올릴 땐 `arc()`로 곧은 팔이 옆을 지나 원을 그림 |
-| `py/body_rig.py` | 고개 기울이기 `angleZ`(목 위 축), 몸 `bodyX/bodyY/bodyZ`, 숨쉬기 `breath`: 허리(하의 맨 위)를 축으로 위치만 보고 키폼, 목 위는 통째로(머리는 몸에 실림) |
+| `py/face_expr.py` | 표정: 눈썹 `browLY/RY`·`browLAngle/RAngle`, 눈동자 크기 `eyeBall`, 입 너비 `mouthWide`(모음 `VOWELS` 아·이·우·에·오 = 벌림·모양·너비 조합, model.json `vowels`), 효과 파츠(홍조 `cheek`, 눈물 `tear`, 어두운 세로선 `gloom`, 땀 `sweat`, 분노 마크 `anger`, 반짝 `sparkle`, 하트 눈 `heartEyes`, 흰 눈 `blankEyes`), 앞머리 위 반투명 눈썹, 표정 프리셋 27개 `EXPRESSIONS`(옵션 `presets`) → `expressions/*.exp3.json`. **캡슐 표정 8개**(삐짐·행복·경멸·하품·화남·웃음·수줍음·집중 = 백엔드 `live2d_expressions.name` = `label`)는 `expressions.user.json`(모든 모델 공용), 캐릭터별은 `work/<작업>/expressions.json`. 표정은 `params`(얼굴 덮어쓰기) + `add`(고개 자세, 지금 고개 위에 더함, exp3 `Blend: Add`) |
+| `py/motions.py` | 모델에는 대기 `idle`·말하기 `talk`만 넣음(`KEEP`, 2026-11-23). 정의는 모션 20개(대기·말하기·끄덕·두 번 끄덕·힐끔·갸웃하며 말하기·두리번·반짝 깨기·고개 돌리기·도리도리·인사·시무룩·깜짝·손 흔들기·만세·박수·기지개·생각·수줍음·신남) → `motions/*.motion3.json` (Live2D motion3, 선형 구간). 팔을 머리 위로 올릴 땐 `arc()`로 곧은 팔이 옆을 지나 원을 그림 |
+| `py/body_rig.py` | 고개 기울이기 `angleZ`(목 위 축, `body` 옵션 없이도 늘 들어감 `add_head_tilt` - 몸·옷·팔은 가만히), 몸 `bodyX/bodyY/bodyZ`, 숨쉬기 `breath`(옵션 `body`): 허리(하의 맨 위)를 축으로 위치만 보고 키폼, 목 위는 통째로(머리는 몸에 실림) |
 | `py/arm_rig.py` | 팔: `handwear`를 좌우 팔로, 중심선 따라 어깨·팔꿈치(43%)·손목(80%), 회전 디포머 가중치(어깨 → 팔꿈치). `armLX/armLY/armRX/armRY` = 손목 위치(팔 길이 단위, `engine/tracking.js`와 같은 값) → 엔진 IK(`solveArm`), 손목 `handL/handR`(손은 아래팔 회전의 35%를 되돌려 늘어짐) |
 | `py/cloth_rig.py` | 옷·손 물리: 치마 `swaySkirt`(허리띠 고정, 밑단 흔들림, 몸 Z/X/Y로 진자), 손 늦게 따라오기 `handLag<s>`(엔진이 손목 각도에 더함) |
 | `py/outfit.py` | 의상(상의) 교체: 사용자가 넣은 옷 그림 → GPT가 원화의 캐릭터에게 입힘(그림 두 장, 같은 자세) → 원화에 맞춤(머리 쪽 아핀, 머리 차이 `MAX_MISS` 넘으면 실패) → see-through → `SWAP`(상의·팔·넥웨어·목) 레이어만 바꿔 끼움. 움직임은 기본 몸과 같은 규칙(위치 기반). 의상마다 숨은 파라미터 `outfit_<id>`(기본 옷 `outfit_default`), 같은 이름 레이어는 섞기 그룹 → 두 의상이 합 1로 교차. 작업 폴더 `outfits.json` + `outfits/<id>/`(cloth·dressed·outfit.png·outfit.psd·state.json). 대시보드 위 막대 '의상' |
@@ -51,7 +51,7 @@
 | `serve.py` | `npm start` 로컬 서버. `/` → `/studio/`(대시보드), `/api/v2/jobs`. see-through 설치·자동 실행(`seethrough/manager.py`) |
 | `seethrough/` | see-through 서버·설치(`server.py`, `manager.py`, `desktop.py`), 그림 다듬기 `prepare.py`, OpenAI 키 `redraw.py`, 변환 후 PSD 정리 `fix_psd.py`(서버가 씀). v1의 표정 그림·공부 자세·Colab, 대회용 Studio·Editor(요청 패널)는 2026-11-17에 지움 |
 | `engine/tracking.js` | 카메라 손목 → 팔 값 (v1에서 남김, v2 엔진에 다시 연결할 것) |
-| `engine/reactions.default.json` | 캡슐 반응표 v2: trigger → 모션·표정 이름(내용은 모델 묶음 안), hold·talk·then·intensity·weight. 뷰어의 '반응 시험'으로 재생 |
+| `engine/reactions.default.json` | 캡슐 반응표 v3 = **백엔드 시드 `live2d_reaction_maps`와 같은 행**(표정은 한국어 이름, 플레이어가 label로 찾음). 앱에서는 백엔드가 표정 이름을 직접 보내고, 이 파일은 백엔드 없이 시험할 때(뷰어 '반응 시험', 내보내기 index.html). 백엔드와 맞춰 둘 것 |
 | `lib/vendor/` | MediaPipe FaceMesh·Hands 고정 버전 |
 | `third_party/see-through` | see-through 원본 (git submodule, Apache-2.0) |
 

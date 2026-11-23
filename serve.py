@@ -277,7 +277,10 @@ class Handler(SimpleHTTPRequestHandler):
         if delete:
             ex.pop(name, None)
         else:
+            prev = ex.get(name) or {}
             ex[name] = {'label': label, 'params': {k: round(float(v), 4) for k, v in params.items()}}
+            if prev.get('add'):                       # the pose part (expressions.user.json 'add') stays
+                ex[name]['add'] = prev['add']
         f.write_text(json.dumps(table, ensure_ascii=False, indent=1), encoding='utf-8')
         bundle = got.get('model')
         mm = re.fullmatch(r'(?:\.\./|/)?bundles/([A-Za-z0-9_-]{1,40})/model\.json', bundle or '')
@@ -293,12 +296,17 @@ class Handler(SimpleHTTPRequestHandler):
                     (d / fn).unlink(missing_ok=True)
                 else:
                     vals = {k: round(float(v), 4) for k, v in params.items() if k in ids}
+                    add = {k: v for k, v in (ex[name].get('add') or {}).items() if k in ids}
                     (d / 'expressions').mkdir(exist_ok=True)
-                    (d / fn).write_text(json.dumps({
+                    (d / fn).write_text(json.dumps({      # = export_bundle.exp3: the face overwritten, the pose added
                         'Type': 'Live2D Expression', 'FadeInTime': 0.3, 'FadeOutTime': 0.3,
-                        'Parameters': [{'Id': k, 'Value': v, 'Blend': 'Overwrite'} for k, v in vals.items()]},
+                        'Parameters': [{'Id': k, 'Value': v, 'Blend': 'Overwrite'} for k, v in vals.items()]
+                        + [{'Id': k, 'Value': v, 'Blend': 'Add'} for k, v in add.items()]},
                         ensure_ascii=False, indent=1), encoding='utf-8')
-                    lst.append({'name': name, 'label': label, 'file': fn, 'params': vals})
+                    e = {'name': name, 'label': label, 'file': fn, 'params': vals}
+                    if add:
+                        e['add'] = add
+                    lst.append(e)
                 model['expressions'] = lst
                 mf.write_text(json.dumps(model, separators=(',', ':')), encoding='utf-8')
         return self._json({'expressions': ex})

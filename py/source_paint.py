@@ -29,7 +29,10 @@ def picture_on_canvas(path, size, like=None):
     return np.asarray(canvas).astype(np.float32) / 255.0
 
 
-FUSED = (('topwear', 'handwear'),)   # parts that never move against each other (no arm rig): one drawing
+FUSED = (('topwear', 'handwear', 'neck'),)   # parts that never move against each other (no arm rig): one drawing
+# the neck meets the clothes at its foot, which never moves (only its top follows the jaw): one drawing there, or
+# see-through's hidden painting of the clothes under the neck (a collar's outline) shows along the neck's ragged edge
+FUSED_ARMS = (('topwear', 'neck'),)
 
 
 def paint_from_source(rig, picture, order_rank=None, edge=2, max_diff=None, keep=None, skip=(), fuse=()):

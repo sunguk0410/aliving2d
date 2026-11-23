@@ -11,7 +11,7 @@ toned to the model: the difference model - drawing on the skin both show around 
 inward (`skin_around`), is added to it - no seam at the edge. Where the drawing has no skin either (its own hair
 strands) the model's skin around is carried in.
 
-  add_drawn_eyes(rig, src_png, drawn_png, param='eyeSmile', name='smileeye', fade=(0.8, 0.97))
+  add_drawn_eyes(rig, src_png, drawn_png, param='eyeSmile', name='smileeye', fade=SMILE_FADE)
 """
 import os
 import sys
@@ -44,7 +44,14 @@ def skin_around(face_rgb, known, region, sigmas=(3, 6, 12, 24, 48)):
     return out
 
 
-def add_drawn_eyes(rig, src_path, drawn_path, param='eyeSmile', name='smileeye', fade=(0.8, 0.97), grid=24):
+# eyeSmile up to about half: the open eye's lids lift a little (a gentle smile). Past that the deformed lids only
+# look odd (the eye corners bend), so the drawn ^ ^ takes over soon after: 0.45 - 0.6, the lids already shut by
+# then (SMILE_SHUT: their eyeSmile 1 keyform is reached at 0.6)
+SMILE_FADE = (0.45, 0.6)
+SMILE_SHUT = 0.6
+
+
+def add_drawn_eyes(rig, src_path, drawn_path, param='eyeSmile', name='smileeye', fade=SMILE_FADE, grid=24):
     byname = {p.name: p for p in rig.parts}
     face = byname.get('face')
     if face is None:

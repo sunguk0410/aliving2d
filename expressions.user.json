@@ -1,4 +1,143 @@
 {
  "format": "capsule-user-expressions",
- "expressions": {}
+ "note": "캡슐 메이트 표정 8개(말포이 표정 이름, 백엔드 live2d_expressions.name = label). 말포이 Cubism 표정을 옮긴 뒤 세 캐릭터(남자·수아·채린)에서 잘 보이게 다듬음(2026-11-23): 그린 벌린 입이 둥근 캐릭터가 있어 경멸·화남·웃음은 입을 다물고 입꼬리로, 눈썹이 앞머리에 가리면 화남은 눈·고개(턱 당기기)·분노 마크로. eyeSmile 0.45 미만 = 아래 눈꺼풀만, 그 위는 그린 ^ ^ 눈. params는 덮어쓰기(얼굴), add는 지금 고개 위에 더하기(자세). 캐릭터마다 다르게 하려면 work/<작업>/expressions.json (같은 모양)",
+ "expressions": {
+  "sulky": {
+   "label": "삐짐",
+   "params": {
+    "eyeOpenL": 0.8,
+    "eyeOpenR": 0.8,
+    "eyeX": -0.5,
+    "eyeY": -0.15,
+    "browLY": -0.25,
+    "browRY": -0.25,
+    "browLAngle": 0.35,
+    "browRAngle": 0.35,
+    "mouthForm": -0.35,
+    "mouthWide": -0.3,
+    "cheek": 0.6
+   },
+   "add": {
+    "angleX": -0.25
+   }
+  },
+  "happy": {
+   "label": "행복",
+   "params": {
+    "eyeSmile": 1.0,
+    "browLY": 0.45,
+    "browRY": 0.45,
+    "browLAngle": -0.25,
+    "browRAngle": -0.25,
+    "mouthForm": 1.0,
+    "mouthOpen": 0.4,
+    "cheek": 0.45
+   }
+  },
+  "contempt": {
+   "label": "경멸",
+   "params": {
+    "eyeOpenL": 0.6,
+    "eyeOpenR": 0.6,
+    "eyeX": -0.5,
+    "eyeY": -0.35,
+    "browLY": 0.35,
+    "browRY": -0.4,
+    "browLAngle": -0.1,
+    "browRAngle": 0.6,
+    "mouthForm": -0.7,
+    "mouthWide": 0.2
+   },
+   "add": {
+    "angleY": 0.2
+   }
+  },
+  "yawn": {
+   "label": "하품",
+   "params": {
+    "eyeOpenL": 0.0,
+    "eyeOpenR": 0.0,
+    "eyeSmile": 0.3,
+    "browLY": 0.5,
+    "browRY": 0.5,
+    "browLAngle": -0.4,
+    "browRAngle": -0.4,
+    "mouthForm": -0.6,
+    "mouthOpen": 1.0
+   },
+   "add": {
+    "angleY": 0.6
+   }
+  },
+  "angry": {
+   "label": "화남",
+   "params": {
+    "eyeOpenL": 0.72,
+    "eyeOpenR": 0.72,
+    "eyeY": 0.25,
+    "browLY": -0.7,
+    "browRY": -0.7,
+    "browLAngle": 1.0,
+    "browRAngle": 1.0,
+    "mouthForm": -0.85,
+    "mouthWide": -0.2,
+    "anger": 1.0
+   },
+   "add": {
+    "angleY": -0.2
+   }
+  },
+  "laugh": {
+   "label": "웃음",
+   "params": {
+    "eyeOpenL": 0.9,
+    "eyeOpenR": 0.9,
+    "eyeSmile": 0.4,
+    "browLY": 0.35,
+    "browRY": 0.35,
+    "browLAngle": -0.3,
+    "browRAngle": -0.3,
+    "mouthForm": 1.0,
+    "mouthOpen": 0.0,
+    "cheek": 0.3
+   }
+  },
+  "shy": {
+   "label": "수줍음",
+   "params": {
+    "eyeOpenL": 0.8,
+    "eyeOpenR": 0.8,
+    "eyeSmile": 0.3,
+    "eyeX": 0.45,
+    "eyeY": -0.5,
+    "browLY": 0.3,
+    "browRY": 0.3,
+    "browLAngle": -0.45,
+    "browRAngle": -0.45,
+    "mouthForm": 0.35,
+    "mouthWide": -0.3,
+    "cheek": 1.0
+   },
+   "add": {
+    "angleY": -0.15,
+    "angleX": 0.15
+   }
+  },
+  "focus": {
+   "label": "집중",
+   "params": {
+    "eyeOpenL": 0.92,
+    "eyeOpenR": 0.85,
+    "eyeY": -0.8,
+    "browLY": -0.15,
+    "browRY": -0.15,
+    "browLAngle": 0.3,
+    "browRAngle": 0.3,
+    "mouthForm": -0.15
+   },
+   "add": {
+    "angleY": -0.35
+   }
+  }
+ }
 }

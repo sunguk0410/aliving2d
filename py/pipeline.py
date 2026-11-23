@@ -410,7 +410,8 @@ def step_rig(job):
     m, info = compose(job.f('body.psd'), job.f('base_2x.png'), job.f('head.psd'), box, job.f('head.png'), out,
                       have('mouth.png'), have('smile.png'), ears=opts.get('ears', True), ears_covered=have('ears.png'),
                       ears_split=have('ears.psd'),
-                      extras=opts.get('extras') or [], outfits=outfits)
+                      extras=opts.get('extras') or [], outfits=outfits,
+                      own_expressions=have('expressions.json'))   # this character's expressions over the shared ones
     json.dump({'bundle': f'bundles/{job.id}/model.json', 'parts': len(m['parts'])},
               open(job.f('bundle.json'), 'w'))
     try:                                            # layer previews for the dashboards (layer_preview.py)

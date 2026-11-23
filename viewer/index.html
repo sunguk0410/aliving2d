@@ -168,11 +168,14 @@
   // expressions (face_expr.py): eased over 0.3 s; parameters an expression does not name go back to default
   const defaults = Object.fromEntries(m.json.params.map(p => [p.id, p.default ?? 0]));
   let expr = {}, exprFrom = {}, exprStart = -1;
+  // the expression's pose ('add': head / body offsets): added on top of what moves the head, taken off next frame
+  let pose = {}, poseFrom = {}, poseNow = {};
   const exprIds = new Set((m.json.expressions || []).flatMap(e => Object.keys(e.params)));
   const exprBox = document.getElementById('exprs');
   const setExpr = (e, btn) => {
     exprFrom = Object.fromEntries([...exprIds].map(id => [id, id.startsWith('eyeOpen') ? (expr[id] ?? 1) : m.params[id]]));
     expr = e ? e.params : {};
+    poseFrom = { ...poseNow }; pose = (e && e.add) || {};
     exprStart = performance.now();
     for (const b of exprBox.children) b.setAttribute('aria-pressed', String(b === btn));
   };
@@ -252,7 +255,7 @@
     }
   };
   for (const mo of m.json.motions || []) {
-    if (mo.group === 'Idle') continue;
+    if (mo.group === 'Idle' || mo.name === 'talk') continue;   // idle runs by itself, talk is the mouth for speech
     const b = document.createElement('button');
     b.textContent = '▶ ' + (mo.label || mo.name); b.title = mo.name + ' (' + mo.group + ')';
     b.setAttribute('aria-pressed', 'false');
@@ -282,7 +285,7 @@
   outfitBox.hidden = !outfitList.length;
   if (q.get('outfit')) { const i = outfitList.findIndex(o => o.name === q.get('outfit') || o.label === q.get('outfit')); if (i >= 0) { setOutfit(outfitList[i], outfitBox.children[i]); fit.start = -1e9; } }
   // a i u e o (model.json vowels, face_expr.py VOWELS): a short sequence built as a motion
-  if (m.json.vowels) {
+  if (m.json.vowels && q.get('vowels') === '1') {    // ?vowels=1: the a i u e o check button
     const b = document.createElement('button');
     b.textContent = '▶ 아이우에오'; b.setAttribute('aria-pressed', 'false');
     const seq = ['a', 'i', 'u', 'e', 'o'], step = 0.42, curves = {};
@@ -298,6 +301,7 @@
     b.onclick = () => playMotion(mo, b);
     motionBox.append(b);
   }
+  motionBox.hidden = !motionBox.children.length;
   window.playMotion = name => { const i = (m.json.motions || []).findIndex(x => x.name === name); if (i >= 0) playMotion(m.json.motions[i], motionBox.children[i]); };
   const curveAt = (keys, t) => {
     if (t <= keys[0][0]) return keys[0][1];
@@ -346,13 +350,18 @@
     camInfo.textContent = `${trig} → ${c.motion || '-'} / ${c.expression || '-'}`;
   };
   fetch('../engine/reactions.default.json').then(r => r.json()).then(table => {
-    if (table.version !== 2) return;
+    if (!(table.version >= 2)) return;
     const sel = document.getElementById('reactTrig');
     for (const k of Object.keys(table.reactions)) sel.append(new Option(k, k));
     document.getElementById('reactBox').hidden = false;
     document.getElementById('reactGo').onclick = () => runReaction(table, sel.value, Number(document.getElementById('reactInt').value));
   }).catch(() => {});
-  window.setExpression = name => { const i = (m.json.expressions || []).findIndex(e => e.name === name); if (i >= 0) setExpr(m.json.expressions[i], exprBox.children[i]); };
+  window.setExpression = name => {                  // by name, or by the Korean label the capsule backend sends
+    const L = m.json.expressions || [];
+    let i = L.findIndex(e => e.name === name);
+    if (i < 0) for (let k = L.length - 1; k >= 0; k--) if (L[k].label === name) { i = k; break; }
+    if (i >= 0) setExpr(L[i], exprBox.children[i]);
+  };
   const follow = document.getElementById('follow'), swing = document.getElementById('swing');
   const toggle = b => b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true');
   follow.onclick = () => toggle(follow);
@@ -460,6 +469,7 @@
   let lastNow = performance.now();
   const frame = now => {
     const dt = Math.min(100, Math.max(0, now - lastNow)); lastNow = now;   // ms since the last frame
+    for (const [id, v] of Object.entries(poseNow)) if (id in m.params) m.set(id, m.params[id] - v);   // last pose off
     if (swing.getAttribute('aria-pressed') === 'true') {
       const t = (now - t0) / 1000;
       target.angleX = Math.sin(t * 0.9);
@@ -532,6 +542,15 @@
     document.getElementById('zv').textContent = zoom.toFixed(2);
     idleFrame(now);
     motionFrame(now);
+    {                                                 // the expression's pose, on top (eased in over half a second)
+      const pt = exprStart < 0 ? 1 : Math.min(1, (now - exprStart) / 500), pz = pt * pt * (3 - 2 * pt), next = {};
+      for (const id of new Set([...Object.keys(poseFrom), ...Object.keys(pose)])) {
+        if (!(id in m.params)) continue;
+        const from = poseFrom[id] ?? 0, v = from + ((pose[id] ?? 0) - from) * pz;
+        if (Math.abs(v) > 1e-5) { m.set(id, m.params[id] + v); next[id] = v; }
+      }
+      poseNow = next;
+    }
     fitFrame(now);
     m.step(Math.min(0.05, (now - (window._last || now)) / 1000)); window._last = now;
     m.setView(zoom, cx, cy);

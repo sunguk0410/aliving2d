@@ -314,6 +314,11 @@ def build(rig, deg=TURN_X, deg_y=TURN_Y, gaze=True, mouth_src=None, mouth_open=N
     if mouth_src and smile_eyes:
         from drawn_eyes import add_drawn_eyes
         add_drawn_eyes(rig, mouth_src, smile_eyes)
+        from drawn_eyes import SMILE_SHUT
+        for p in rig.parts:                         # the lids shut early: past half the drawing shows
+            k = p.keys.get('eyeSmile')
+            if k and 1.0 in k and 0.0 in k:
+                k[SMILE_SHUT] = k[1.0]
     R = L['half'] * 1.04
     D = R * 0.95
     if gaze:                                        # expression parameters and parts (face_expr.py)

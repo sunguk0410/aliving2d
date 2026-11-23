@@ -24,7 +24,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 from rig import load_psd  # noqa: E402
 from artisan import build, turn_disp, nod_disp, ORDER, TURN_X, TURN_Y  # noqa: E402
 from export_bundle import part_spec, write, PARAMS  # noqa: E402
-from body_rig import BODY_PARAMS, frame, add_body_keys, drive_physics  # noqa: E402
+from body_rig import BODY_PARAMS, frame, add_body_keys, add_head_tilt, drive_physics  # noqa: E402
 from face_expr import EXPR_PARAMS  # noqa: E402
 
 HEAD_BASES = {'face', 'ears', 'earwear', 'nose', 'mouth', 'mouthmask', 'mouth_inner', 'mouth_upper', 'mouth_lower',
@@ -95,6 +95,7 @@ def edge_weight(H, W, x0, y0, x1, y1, feather_x, feather_bottom):
 
 
 def compose(body_psd, base_png, head_psd, box, head_png, out, mouth_open=None, smile_eyes=None, ears=True, extras=(), ears_covered=None,
+            own_expressions=None,
             ears_split=None, outfits=()):
     """outfits: [{name, label, psd, png}] - splits of the base picture redrawn in other tops (outfit.py)"""
     img_size = Image.open(base_png).size
@@ -112,7 +113,8 @@ def compose(body_psd, base_png, head_psd, box, head_png, out, mouth_open=None, s
     build_neck(body, base_png, order_rank)            # neck over the clothes, a long column
     from source_paint import FUSED, clear_rim
     clear_rim(body, base_png)
-    fuse = FUSED if 'arms' not in extras else ()      # a rigged arm moves against the torso: their edge stays
+    from source_paint import FUSED_ARMS
+    fuse = FUSED if 'arms' not in extras else FUSED_ARMS   # a rigged arm moves against the torso: their edge stays
     paint_from_source(body, base_png, order_rank, fuse=fuse)
     from source_paint import shade_hidden
     shade_hidden(body, base_png, order_rank)
@@ -196,13 +198,16 @@ def compose(body_psd, base_png, head_psd, box, head_png, out, mouth_open=None, s
     # body angle X / Y / Z and breathing on every part, the head riding on the body
     if 'body' in extras:
         add_body_keys(specs, frame(body.parts, Lb, body.size), Rb)
+    else:                                             # the body stays still; the head still tilts (angleZ)
+        add_head_tilt(specs, frame(body.parts, Lb, body.size), Rb)
     physics = drive_physics(list(getattr(head, 'physics', [])) + list(getattr(body, 'physics', [])))
     if 'physics' in extras:
         physics += hand_lag_physics(arms)
     outfit_params = [dict(id=o['param'], min=0, max=1, default=1 if o['name'] == 'default' else 0, hidden=True)
                      for o in outfit_list]
     model = write(specs, body.size, out, params=PARAMS + EXPR_PARAMS + BODY_PARAMS + (ARM_PARAMS if arms else []) + outfit_params,
-                  physics=physics, arms=arms, extras=extras, outfits=outfit_list)
+                  physics=physics, arms=arms, extras=extras, outfits=outfit_list,
+                  own_expressions=own_expressions)
     return model, dict(k=k, ox=ox, oy=oy, head_parts=sum(1 for s_ in specs if s_.get('xf')))
 
 

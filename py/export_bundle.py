@@ -47,7 +47,7 @@ def part_spec(name, rgba, warp, keys, opacity=None, group=None, clip=None, mask_
                 mask_only=mask_only, xf=xf, bones=bones)
 
 
-def write(specs, canvas, out, params=PARAMS, physics=None, arms=None, extras=('presets',), outfits=None):
+def write(specs, canvas, out, params=PARAMS, physics=None, arms=None, extras=('presets',), outfits=None, own_expressions=None):
     """physics: hair pendulums (hair_rig.py); their output parameters are added as hidden parameters.
     Parameters no part, physics entry or arm uses are left out (no slider that does nothing).
     Expressions: the user's own (expressions.user.json, saved from the viewer) and, with 'presets' in extras,
@@ -102,19 +102,22 @@ def write(specs, canvas, out, params=PARAMS, physics=None, arms=None, extras=('p
     ids = {p['id'] for p in params}
     if 'mouthWide' in ids:
         model['vowels'] = VOWELS
-    table = dict(EXPRESSIONS) if 'presets' in extras else {}
+    table = {n: (lab, vals, {}) for n, (lab, vals) in EXPRESSIONS.items()} if 'presets' in extras else {}
     table.update(user_expressions())
+    table.update(read_expressions(own_expressions))   # this character's own take on them (work/<job>/expressions.json)
     if table:
         os.makedirs(os.path.join(out, 'expressions'), exist_ok=True)
         model['expressions'] = []
-        for name, (label, vals) in table.items():
+        for name, (label, vals, add) in table.items():
             vals = {k: v for k, v in vals.items() if k in ids}
+            add = {k: v for k, v in add.items() if k in ids}
             fn = f'expressions/{name}.exp3.json'
             with open(os.path.join(out, fn), 'w', encoding='utf-8') as f:
-                json.dump({'Type': 'Live2D Expression', 'FadeInTime': 0.3, 'FadeOutTime': 0.3,
-                           'Parameters': [{'Id': k, 'Value': v, 'Blend': 'Overwrite'} for k, v in vals.items()]},
-                          f, ensure_ascii=False, indent=1)
-            model['expressions'].append(dict(name=name, label=label, file=fn, params=vals))
+                json.dump(exp3(vals, add), f, ensure_ascii=False, indent=1)
+            e = dict(name=name, label=label, file=fn, params=vals)
+            if add:
+                e['add'] = add
+            model['expressions'].append(e)
     # motions (motions.py): Live2D motion3 files + curves in model.json for the viewer
     from motions import write_motions
     model['motions'] = write_motions(out, ids, bool(arms))
@@ -126,15 +129,39 @@ def write(specs, canvas, out, params=PARAMS, physics=None, arms=None, extras=('p
 USER_EXPR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'expressions.user.json')
 
 
+def read_expressions(path):
+    """{name: (label, params, add)} from a file shaped like expressions.user.json; {} if there is none."""
+    if not path or not os.path.exists(path):
+        return {}
+    try:
+        with open(path, encoding='utf-8') as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return {n: (e.get('label') or n, {k: float(v) for k, v in e.get('params', {}).items()},
+                {k: float(v) for k, v in e.get('add', {}).items()})
+            for n, e in data.get('expressions', {}).items()}
+
+
 def user_expressions():
-    """{name: (label, {param: value})} saved from the viewer (serve.py POST /api/expressions)."""
+    """{name: (label, {param: value}, {param: offset})} saved from the viewer (serve.py POST /api/expressions).
+    'add': the expression's pose, added on top of whatever moves the head (tracking, gaze, idle) - Live2D's Add
+    blend; 'params' overwrite (the face)."""
     try:
         with open(USER_EXPR, encoding='utf-8') as f:
             data = json.load(f)
     except (OSError, ValueError):
         return {}
-    return {n: (e.get('label') or n, {k: float(v) for k, v in e.get('params', {}).items()})
+    return {n: (e.get('label') or n, {k: float(v) for k, v in e.get('params', {}).items()},
+                {k: float(v) for k, v in e.get('add', {}).items()})
             for n, e in data.get('expressions', {}).items()}
+
+
+def exp3(vals, add=None):
+    """A Live2D-style .exp3.json: the face overwritten, the pose added."""
+    return {'Type': 'Live2D Expression', 'FadeInTime': 0.3, 'FadeOutTime': 0.3,
+            'Parameters': [{'Id': k, 'Value': v, 'Blend': 'Overwrite'} for k, v in vals.items()]
+            + [{'Id': k, 'Value': v, 'Blend': 'Add'} for k, v in (add or {}).items()]}
 
 
 def from_rig(rig):
