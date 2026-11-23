@@ -503,6 +503,12 @@ class Handler(SimpleHTTPRequestHandler):
         bundle = Path(ROOT) / 'bundles' / job_id
         if not (bundle / 'model.json').is_file():
             return self._json({'error': '모델이 아직 없습니다'}, 404)
+        try:                                          # a rig run rewrites the bundle: never upload half of it
+            st = json.loads((d / 'status.json').read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            st = {}
+        if st.get('state') in ('running', 'starting') and pid_alive(st.get('pid')):
+            return self._json({'error': '모델을 만드는 중입니다. 끝난 뒤 올려 주세요'}, 409)
         name = str(got.get('name') or '').strip().lower()
         try:
             scale = float(got.get('scale', 1.0))
@@ -516,8 +522,8 @@ class Handler(SimpleHTTPRequestHandler):
         if C.info()['backend']['ready']:              # registered in the backend's database (ADR 0033)
             try:
                 res['modelId'] = C.register(str(bundle), res['prefix'], scale=scale)['modelId']
-            except (RuntimeError, OSError, KeyError, TypeError) as err:
-                res['registerError'] = str(err)
+            except Exception as err:  # noqa: BLE001 - the upload is done: keep its record whatever went wrong
+                res['registerError'] = f'{type(err).__name__}: {err}'
         sql = C.sql(str(bundle), res['prefix'], scale=scale, title=f'{name} v{res["version"]} (작업 {job_id})')
         (d / 'capsule').mkdir(exist_ok=True)
         fn = f'{name}-v{res["version"]}.sql'
@@ -552,7 +558,7 @@ class Handler(SimpleHTTPRequestHandler):
                 if not nm:
                     return self._json({'error': '메이트 이름이나 id를 넣어 주세요'}, 400)
                 r = C.create_mate(nm, str(got.get('oneLiner') or '').strip() or None, u['modelId'])
-        except (RuntimeError, OSError, ValueError, KeyError, TypeError) as err:
+        except Exception as err:  # noqa: BLE001 - shown on the dashboard
             (d / 'capsule.json').write_text(json.dumps(hist, ensure_ascii=False, indent=1), encoding='utf-8')
             return self._json({'error': str(err)}, 400)
         u['mateId'] = r.get('mateId')

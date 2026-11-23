@@ -185,7 +185,11 @@ def _api(method, path, body):
                                headers={'Authorization': 'Bearer ' + c['token'], 'Content-Type': 'application/json'})
     try:
         with urllib.request.urlopen(r, timeout=30) as resp:
-            return json.loads(resp.read() or b'{}').get('data')
+            raw = resp.read() or b'{}'
+        try:
+            return json.loads(raw).get('data')
+        except ValueError:
+            raise RuntimeError(f'백엔드 응답을 읽지 못했습니다: {raw[:200]!r}') from None
     except urllib.error.HTTPError as e:
         try:
             d = json.loads(e.read())
