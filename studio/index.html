@@ -694,7 +694,11 @@
     const ins = el('textarea'); ins.rows = 2; ins.value = cur.instructions || ''; ins.style.cssText = 'display:block;width:100%;margin-top:4px';
     w3.append(ins);
     const w4 = el('label', 'fld'); w4.append(el('span', null, '샘플 대사'));
-    const txt = el('input'); txt.type = 'text'; txt.value = cur.text || `안녕, 나 ${target.mateName || ''}. 오늘도 같이 공부하자.`;
+    // the default line: 이야 after a final consonant (채린이야), 야 after a vowel (하루야)
+    const nm = (target.mateName || '').trim(), last = nm.charCodeAt(nm.length - 1);
+    const batchim = last >= 0xAC00 && last <= 0xD7A3 && (last - 0xAC00) % 28 !== 0;
+    const txt = el('input'); txt.type = 'text';
+    txt.value = cur.text || (nm ? `안녕, 나 ${nm}${batchim ? '이야' : '야'}. 오늘도 같이 공부하자.` : '안녕, 오늘도 같이 공부하자.');
     w4.append(txt);
     const sync = () => { w3.style.display = model.value.startsWith('tts-1') ? 'none' : ''; };
     model.onchange = () => { sync(); heard = null; setBtn.disabled = true; }; sync();
