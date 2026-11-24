@@ -68,14 +68,16 @@ def motions(has_arms=True):
         'eyeOpenL': ease([(0, 1), (0.6, 0.35), (1.4, 0.35), (2.0, 1)]),
         'eyeOpenR': ease([(0, 1), (0.6, 0.35), (1.4, 0.35), (2.0, 1)]),
     })
+    # talking = a round mouth growing and shrinking, O o O o (2026-11-25): the width stays at the 'o' vowel
+    # (face_expr.VOWELS['o'], narrow and round), only the opening goes big (O) and small (o) - not the vowels mixed
     chatter = [(0.0, 0.0)]
-    for i, (a, b) in enumerate(((0.15, 0.55), (0.3, 0.2), (0.45, 0.7), (0.62, 0.1), (0.78, 0.5), (0.95, 0.25),
-                                (1.1, 0.65), (1.28, 0.15), (1.45, 0.45), (1.6, 0.0))):
+    for a, b in ((0.14, 0.75), (0.28, 0.3), (0.42, 0.85), (0.58, 0.25), (0.72, 0.7), (0.88, 0.35),
+                 (1.04, 0.8), (1.2, 0.2), (1.36, 0.65), (1.52, 0.3), (1.66, 0.0)):
         chatter.append((a, b))
+    ROUND = -0.55
     M['talk'] = ('말하기', 'Tap', 1.8, False, {
         'mouthOpen': chatter + [(1.8, 0.0)],
-        'mouthWide': ease([(0, 0), (0.15, 0.1), (0.3, 0.7), (0.45, -0.1), (0.62, -0.7), (0.78, 0.4), (0.95, 0.6),
-                           (1.1, -0.5), (1.28, 0.5), (1.45, 0), (1.8, 0)]),
+        'mouthWide': [(0.0, 0.0), (0.1, ROUND), (1.66, ROUND), (1.8, 0.0)],
         'angleY': ease([(0, 0), (0.4, 0.12), (0.9, -0.05), (1.4, 0.1), (1.8, 0)]),
         'angleX': ease([(0, 0), (0.6, 0.08), (1.2, -0.06), (1.8, 0)]),
     })
@@ -94,6 +96,7 @@ def motions(has_arms=True):
         'angleZ': ease([(0, 0), (0.35, 0.55), (1.8, 0.55), (2.2, 0)]),
         'angleX': ease([(0, 0), (0.35, 0.2), (1.8, 0.2), (2.2, 0)]),
         'mouthOpen': [(0.0, 0.0), (0.3, 0.0)] + [(t + 0.3, v) for t, v in chatter[1:]] + [(2.2, 0.0)],
+        'mouthWide': [(0.0, 0.0), (0.4, ROUND), (1.96, ROUND), (2.2, 0.0)],
         'bodyZ': ease([(0, 0), (0.4, 0.15), (1.8, 0.15), (2.2, 0)]),
     })
     M['lookAround'] = ('두리번', 'Tap', 3.2, False, {
@@ -248,3 +251,20 @@ def write_motions(out, param_ids, has_arms, keep=KEEP):
         if f.endswith('.motion3.json') and f not in made:
             os.remove(os.path.join(out, 'motions', f))
     return listed
+
+
+def refresh(bundle):
+    """Only the motions of a finished bundle made again (after changing them here), without rigging it again."""
+    path = os.path.join(bundle, 'model.json')
+    with open(path, encoding='utf-8') as f:
+        model = json.load(f)
+    ids = {p['id'] for p in model.get('params') or []}
+    model['motions'] = write_motions(bundle, ids, 'armLX' in ids)
+    with open(path, 'w', encoding='utf-8') as f:
+        json.dump(model, f, separators=(',', ':'))
+    return model['motions']
+
+
+if __name__ == '__main__':      # python py/motions.py bundles/<job>
+    import sys
+    print([m['name'] for m in refresh(sys.argv[1])])
