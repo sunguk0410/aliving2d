@@ -698,7 +698,7 @@
     const nm = (target.mateName || '').trim(), last = nm.charCodeAt(nm.length - 1);
     const batchim = last >= 0xAC00 && last <= 0xD7A3 && (last - 0xAC00) % 28 !== 0;
     const txt = el('input'); txt.type = 'text';
-    txt.value = cur.text || (nm ? `안녕, 나 ${nm}${batchim ? '이야' : '야'}. 오늘도 같이 공부하자.` : '안녕, 오늘도 같이 공부하자.');
+    txt.value = cur.text || (nm ? `안녕, 나 ${nm}${batchim ? '이야' : '야'}. 만나서 반가워.` : '안녕, 만나서 반가워.');
     w4.append(txt);
     const sync = () => { w3.style.display = model.value.startsWith('tts-1') ? 'none' : ''; };
     model.onchange = () => { sync(); heard = null; setBtn.disabled = true; }; sync();
