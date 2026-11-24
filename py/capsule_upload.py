@@ -240,6 +240,51 @@ def set_model(mate_id, model_id):
     return _api('PUT', f'/internal/content/mates/{int(mate_id)}/model', {'modelId': model_id})
 
 
+# ---------------------------------------------------------------- the mate's pictures and voice sample
+# Backend_lab #222: PATCH /internal/content/mates/{id}/images. A file goes to <name>/media/<kind>-<time>.<ext>: a new
+# name every time (cached for a year by URL, never overwritten). The backend accepts png / jpg / webp and mp3.
+MEDIA = {
+    'illustration': ('illustrationPath', ('png', 'jpg', 'webp')),   # api.md 31 illustrationUrl (the tall picture)
+    'card': ('cardImagePath', ('png', 'jpg', 'webp')),              # api.md 11 · 48 cardImageUrl
+    'voice': ('voiceSamplePath', ('mp3',)),                         # api.md 31 voiceSampleUrl ('목소리 듣기')
+}
+MEDIA_MAX = 10 * 1024 * 1024
+_SIG = ((bytes([0x89]) + b'PNG', 'png'), (bytes([0xFF, 0xD8, 0xFF]), 'jpg'), (b'RIFF', 'webp'),
+        (b'ID3', 'mp3'), (bytes([0xFF, 0xFB]), 'mp3'), (bytes([0xFF, 0xF3]), 'mp3'), (bytes([0xFF, 0xF2]), 'mp3'))
+_CTYPE = {'png': 'image/png', 'jpg': 'image/jpeg', 'webp': 'image/webp', 'mp3': 'audio/mpeg'}
+
+
+def media_type(data):
+    """png / jpg / webp / mp3 from the file's first bytes (not its name), else None."""
+    if data[:4] == b'RIFF' and data[8:12] != b'WEBP':
+        return None
+    return next((e for sig, e in _SIG if data.startswith(sig)), None)
+
+
+def upload_media(data, name, kind):
+    """One picture or voice sample to <name>/media/<kind>-<time>.<ext>. Returns {kind, path, url}."""
+    if kind not in MEDIA:
+        raise ValueError('종류는 illustration · card · voice')
+    if not NAME.fullmatch(name or ''):
+        raise ValueError('폴더 이름은 영문 소문자·숫자·_·- (예: malfoy)')
+    if not data or len(data) > MEDIA_MAX:
+        raise ValueError('파일은 10MB 이하로')
+    ext = media_type(data)
+    if ext not in MEDIA[kind][1]:
+        raise ValueError('그림은 PNG · JPG · WEBP, 목소리는 MP3만' if kind != 'voice' else '목소리는 MP3만 올릴 수 있습니다')
+    bucket = _conf().get('bucket', BUCKET)
+    path = f'{name}/media/{kind}-{time.strftime("%Y%m%d-%H%M%S")}.{ext}'
+    _req('POST', f'/storage/v1/object/{bucket}/{path}', data, _CTYPE[ext],
+         {'x-upsert': 'false', 'cache-control': '31536000'})
+    return {'kind': kind, 'path': path, 'url': cdn_base(_conf()['url'], bucket) + '/' + path}
+
+
+def set_images(mate_id, **paths):
+    """PATCH the mate's paths: kind=path sets it, kind='' clears it, a kind left out stays as it is."""
+    body = {MEDIA[k][0]: v for k, v in paths.items() if k in MEDIA}
+    return _api('PATCH', f'/internal/content/mates/{int(mate_id)}/images', body)
+
+
 # ---------------------------------------------------------------- SQL (a record of what was registered)
 def q(s):
     return "'" + str(s).replace("'", "''") + "'"

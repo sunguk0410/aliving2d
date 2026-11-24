@@ -603,6 +603,53 @@
       toast(x.mateId ? `${name}/v${x.version} 올림 · 메이트 #${x.mateId}에 붙음` : `${name}/v${x.version} 에 올렸습니다`); memo.insp = null; inspCapsule(j);
     };
     up.append(go, st);
+    // the mate's pictures and voice sample (Backend_lab #222): only once the job has its mate
+    const media = el('div', 'sec');
+    if (target.mateId && c.ready && c.backend && c.backend.ready) {
+      media.append(el('h3', null, '메이트 이미지 · 목소리'));
+      media.append(el('p', 'hint', `메이트 '${target.mateName || target.mateId}'에 바로 반영됩니다. 파일은 live2d-model/<폴더>/media/ 에 매번 새 이름으로 올라갑니다 (덮어쓰지 않음).`));
+      const now = target.media || {};
+      for (const [kind, label, accept, hint] of [
+        ['illustration', '세로 일러스트', 'image/png,image/jpeg,image/webp', '메이트 상세 · 홈 다시 연결하기 · 리포트'],
+        ['card', '카드 이미지', 'image/png,image/jpeg,image/webp', '홈 메이트 카드 · 로그인 화면'],
+        ['voice', '목소리 샘플', 'audio/mpeg', "메이트 상세 '목소리 듣기' (MP3)"],
+      ]) {
+        const row = el('div', 'up'), cur = now[kind];
+        row.append(el('div', 'nm', label), el('p', 'hint', hint));
+        if (cur) {
+          if (kind === 'voice') { const a = el('audio'); a.controls = true; a.src = cur.url; a.style.width = '100%'; row.append(a); }
+          else { const im = el('img'); im.src = cur.url; im.alt = label; im.style.cssText = 'max-width:100%;max-height:160px;border-radius:7px;display:block;margin:4px 0'; row.append(im); }
+          const a = el('a', 'k', cur.path); a.href = cur.url; a.target = '_blank'; a.rel = 'noopener'; row.append(a);
+        } else row.append(el('p', 'k', '아직 없음'));
+        const pickF = el('input'); pickF.type = 'file'; pickF.accept = accept; pickF.hidden = true;
+        const send = el('button', 'btn', cur ? '바꾸기 ⤒' : '올리기 ⤒');
+        send.onclick = () => pickF.click();
+        pickF.onchange = async () => {
+          const f = pickF.files[0]; pickF.value = '';
+          if (!f) return;
+          if (f.size > 10 * 1024 * 1024) { toast('파일은 10MB 이하로'); return; }
+          if (!confirm(`${label}을(를) 메이트 '${target.mateName || target.mateId}'에 올릴까요? (실제 서비스에 바로 반영)`)) return;
+          send.disabled = true; send.textContent = '올리는 중…';
+          const r = await fetch(`/api/v2/jobs/${j.id}/capsule/media/${kind}`, { method: 'POST', body: f });
+          const x = await r.json().catch(() => ({}));
+          if (!r.ok) { send.disabled = false; send.textContent = cur ? '바꾸기 ⤒' : '올리기 ⤒'; toast(x.error || '올리지 못했습니다'); return; }
+          toast(`${label} 올림`); memo.insp = null; inspCapsule(j);
+        };
+        row.append(pickF, send);
+        if (cur) {
+          const clr = el('button', 'btn', '지우기');
+          clr.onclick = async () => {
+            if (!confirm(`메이트의 ${label}을(를) 지울까요? (앱에서 빈 칸이 됨, 버킷의 파일은 남음)`)) return;
+            const r = await fetch(`/api/v2/jobs/${j.id}/capsule/media/${kind}/clear`, { method: 'POST' });
+            const x = await r.json().catch(() => ({}));
+            if (!r.ok) { toast(x.error || '지우지 못했습니다'); return; }
+            memo.insp = null; inspCapsule(j);
+          };
+          row.append(clr);
+        }
+        media.append(row);
+      }
+    }
     // what was uploaded
     const hist = el('div', 'sec');
     hist.append(el('h3', null, `올린 버전 ${ups.length}`));
@@ -621,7 +668,7 @@
       it.append(det);
       hist.append(it);
     }
-    box.replaceWith(conn, be, up, hist);
+    box.replaceWith(conn, be, up, media, hist);
   }
 
   async function outfitPost(j, path, file, ask, name) {

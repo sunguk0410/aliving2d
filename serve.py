@@ -487,6 +487,9 @@ class Handler(SimpleHTTPRequestHandler):
         m = re.fullmatch(r'/api/v2/jobs/([A-Za-z0-9_-]{1,40})/capsule/mate', path)
         if m and JOB_ID.fullmatch(m.group(1)):
             return self._capsule_mate(WORK / m.group(1))
+        m = re.fullmatch(r'/api/v2/jobs/([A-Za-z0-9_-]{1,40})/capsule/media/(illustration|card|voice)(/clear)?', path)
+        if m and JOB_ID.fullmatch(m.group(1)):
+            return self._capsule_media(WORK / m.group(1), m.group(2), bool(m.group(3)))
         m = re.fullmatch(r'/api/v2/jobs/([A-Za-z0-9_-]{1,40})/stop', path)
         if m and JOB_ID.fullmatch(m.group(1)):
             d = WORK / m.group(1)
@@ -603,6 +606,47 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json({'error': str(err)}, 400)
         (d / 'capsule.json').write_text(json.dumps(hist, ensure_ascii=False, indent=1), encoding='utf-8')
         return self._json(u)
+
+    def _capsule_media(self, d, kind, clear):
+        """The job's mate's picture (illustration · card) or voice sample: the file (the body) to the bucket's
+        <folder>/media/, then its path to the backend (PATCH …/mates/{id}/images). All or nothing: if the backend
+        refuses, the file is deleted again. clear = the backend forgets it (the file stays: older pages may use it).
+        What is set now is kept in capsule_target.json 'media'."""
+        import time as _time
+        t = capsule_target(d)
+        if not t.get('mateId'):
+            return self._json({'error': '먼저 모델을 올려 메이트를 정해 주세요'}, 409)
+        C = capsule()
+        if not C.info()['backend']['ready']:
+            return self._json({'error': '백엔드 주소와 관리용 토큰을 먼저 넣어 주세요'}, 400)
+        media = dict(t.get('media') or {})
+        if clear:
+            try:
+                C.set_images(int(t['mateId']), **{kind: ''})
+            except Exception as err:  # noqa: BLE001 - shown on the dashboard
+                return self._json({'error': str(err)}, 400)
+            media.pop(kind, None)
+        else:
+            body = self._body(C.MEDIA_MAX)
+            if not body:
+                self.close_connection = True
+                return self._json({'error': '파일은 10MB 이하로 보내 주세요'}, 413)
+            hist = capsule_history(d)
+            folder = (hist[0].get('name') if hist else '') or ''
+            try:
+                u = C.upload_media(body, folder, kind)
+            except (ValueError, RuntimeError, OSError) as err:
+                return self._json({'error': str(err)}, 400)
+            try:
+                C.set_images(int(t['mateId']), **{kind: u['path']})
+            except Exception as err:  # noqa: BLE001 - not registered: the file is undone too
+                C.remove([u['path']])
+                return self._json({'error': f'백엔드 등록 실패 - 올린 파일도 지웠습니다: {err}'}, 400)
+            u['at'] = _time.time()
+            media[kind] = u
+        t['media'] = media
+        (d / 'capsule_target.json').write_text(json.dumps(t, ensure_ascii=False), encoding='utf-8')
+        return self._json({'media': media})
 
     def _outfit_post(self, d, oid, action):
         """Outfits of a job (py/outfit.py): add one (the body is the picture of the top, X-Name its name), delete

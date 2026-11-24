@@ -73,6 +73,56 @@ class ServeTests(unittest.TestCase):
             code, _, _ = self.request('POST', '/api/v2/jobs/nope-job/options', b'{}', origin)
             self.assertEqual(code, 404)
 
+    def test_capsule_media(self):
+        """The mate's pictures / voice sample: bucket <folder>/media/ then the backend's PATCH; undone if refused."""
+        import tempfile
+        from unittest import mock
+        import serve
+        C = serve.capsule()
+        png = bytes([0x89]) + b'PNG\r\n\x1a\n' + b'\0' * 32
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(serve, 'WORK', Path(tmp)), \
+                mock.patch.object(C, 'info', return_value={'ready': True, 'backend': {'ready': True}}), \
+                mock.patch.object(C, '_conf', return_value={'url': 'https://x.supabase.co', 'key': 'k'}), \
+                mock.patch.object(C, '_req') as req, mock.patch.object(C, '_api') as api, \
+                mock.patch.object(C, 'remove', return_value=[]) as rm:
+            d = Path(tmp) / '1116-000000-abcd'
+            d.mkdir()
+            (d / 'status.json').write_text(json.dumps({'id': d.name, 'state': 'done', 'steps': {}}), encoding='utf-8')
+            origin = {'Origin': f'http://127.0.0.1:{self.server.server_port}'}
+            url = f'/api/v2/jobs/{d.name}/capsule/media/illustration'
+            # no mate yet: refused
+            self.assertEqual(self.request('POST', url, png, origin)[0], 409)
+            (d / 'capsule_target.json').write_text(json.dumps({'mateId': 7, 'mateName': '채린'}), encoding='utf-8')
+            (d / 'capsule.json').write_text(json.dumps([{'name': 'chaerin', 'version': 3}]), encoding='utf-8')
+            code, data, _ = self.request('POST', url, png, origin)
+            self.assertEqual(code, 200, data)
+            got = json.loads(data)['media']['illustration']
+            self.assertRegex(got['path'], r'^chaerin/media/illustration-\d{8}-\d{6}\.png$')
+            self.assertEqual(req.call_args.args[1], f'/storage/v1/object/live2d-model/{got["path"]}')
+            self.assertEqual(req.call_args.args[4]['x-upsert'], 'false')
+            api.assert_called_with('PATCH', '/internal/content/mates/7/images', {'illustrationPath': got['path']})
+            self.assertIn('illustration', json.loads((d / 'capsule_target.json').read_text(encoding='utf-8'))['media'])
+            # wrong kind of file: not sent
+            req.reset_mock()
+            code, _, _ = self.request('POST', f'/api/v2/jobs/{d.name}/capsule/media/voice', png, origin)
+            self.assertEqual(code, 400)
+            req.assert_not_called()
+            # the backend refuses: the file is deleted again, nothing remembered
+            api.side_effect = RuntimeError('백엔드 400: cardImagePath는 …')
+            code, data, _ = self.request('POST', f'/api/v2/jobs/{d.name}/capsule/media/card', png, origin)
+            self.assertEqual(code, 400)
+            self.assertIn('올린 파일도 지웠습니다', json.loads(data)['error'])
+            self.assertTrue(rm.called)
+            self.assertNotIn('card', json.loads((d / 'capsule_target.json').read_text(encoding='utf-8'))['media'])
+            # clear: the backend gets '' and the record goes
+            api.side_effect = None
+            code, data, _ = self.request('POST', url + '/clear', b'', origin)
+            self.assertEqual(code, 200)
+            api.assert_called_with('PATCH', '/internal/content/mates/7/images', {'illustrationPath': ''})
+            self.assertEqual(json.loads(data)['media'], {})
+            # other pages cannot post
+            self.assertNotEqual(self.request('POST', url, png, {'Origin': 'http://evil.example'})[0], 200)
+
     def test_job_extras_option(self):
         import tempfile
         from unittest import mock
