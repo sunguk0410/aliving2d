@@ -255,7 +255,7 @@
     }
   };
   for (const mo of m.json.motions || []) {
-    if (mo.group === 'Idle' || mo.name === 'talk') continue;   // idle runs by itself, talk is the mouth for speech
+    if (mo.group === 'Idle') continue;   // idle runs by itself; talk (the mouth for speech) gets a button to check it
     const b = document.createElement('button');
     b.textContent = '▶ ' + (mo.label || mo.name); b.title = mo.name + ' (' + mo.group + ')';
     b.setAttribute('aria-pressed', 'false');
