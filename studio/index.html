@@ -612,7 +612,6 @@
       for (const [kind, label, accept, hint] of [
         ['illustration', '세로 일러스트', 'image/png,image/jpeg,image/webp', '메이트 상세 · 홈 다시 연결하기 · 리포트'],
         ['card', '카드 이미지', 'image/png,image/jpeg,image/webp', '홈 메이트 카드 · 로그인 화면'],
-        ['voice', '목소리 샘플', 'audio/mpeg', "메이트 상세 '목소리 듣기' (MP3)"],
       ]) {
         const row = el('div', 'up'), cur = now[kind];
         row.append(el('div', 'nm', label), el('p', 'hint', hint));
@@ -649,6 +648,7 @@
         }
         media.append(row);
       }
+      media.append(voiceBox(j, target));
     }
     // what was uploaded
     const hist = el('div', 'sec');
@@ -669,6 +669,72 @@
       hist.append(it);
     }
     box.replaceWith(conn, be, up, media, hist);
+  }
+
+  // the mate's voice (Backend_lab ADR 0036): the app speaks with these values, and the sample is made with them here
+  const VOICES = ['alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'nova', 'onyx', 'sage', 'shimmer', 'verse', 'marin', 'cedar'];
+  const TTS_MODELS = ['gpt-4o-mini-tts', 'tts-1', 'tts-1-hd'];
+  function voiceBox(j, target) {
+    const box = el('div', 'up'), cur = target.voice || {};
+    box.append(el('div', 'nm', '목소리'),
+      el('p', 'hint', "앱의 대화 음성과 메이트 상세 '목소리 듣기'가 이 값으로 나옵니다. 들어 보고 정하면 그 샘플이 그대로 올라갑니다 (OpenAI 키 사용, 한 번에 몇 원)."));
+    if (cur.voice) {
+      box.append(el('p', 'k', `지금: ${cur.voice} · ${cur.model}${cur.instructions ? ' · ' + cur.instructions : ''}`));
+      const a = el('audio'); a.controls = true; a.src = cur.url; a.style.width = '100%'; box.append(a);
+    } else box.append(el('p', 'k', '아직 안 정함 (백엔드 기본 목소리로 말함)'));
+    const sel = (label, opts, val) => {
+      const w = el('label', 'fld'); w.append(el('span', null, label));
+      const s = el('select');
+      for (const o of opts) { const op = el('option', null, o); op.value = o; s.append(op); }
+      s.value = val; w.append(s); return [w, s];
+    };
+    const [w1, voice] = sel('목소리', VOICES, cur.voice || 'coral');
+    const [w2, model] = sel('모델', TTS_MODELS, cur.model || TTS_MODELS[0]);
+    const w3 = el('label', 'fld'); w3.append(el('span', null, '말투 지시 (gpt-4o-mini-tts만, 예: 차분하고 다정하게 말한다)'));
+    const ins = el('textarea'); ins.rows = 2; ins.value = cur.instructions || ''; ins.style.cssText = 'display:block;width:100%;margin-top:4px';
+    w3.append(ins);
+    const w4 = el('label', 'fld'); w4.append(el('span', null, '샘플 대사'));
+    const txt = el('input'); txt.type = 'text'; txt.value = cur.text || `안녕, 나 ${target.mateName || ''}. 오늘도 같이 공부하자.`;
+    w4.append(txt);
+    const sync = () => { w3.style.display = model.value.startsWith('tts-1') ? 'none' : ''; };
+    model.onchange = () => { sync(); heard = null; setBtn.disabled = true; }; sync();
+    const vals = () => ({ voice: voice.value, model: model.value, instructions: model.value.startsWith('tts-1') ? '' : ins.value, text: txt.value });
+    let heard = null;
+    const player = el('audio'); player.controls = true; player.style.cssText = 'width:100%;display:none';
+    const tryBtn = el('button', 'btn', '들어 보기 ▶'), setBtn = el('button', 'btn primary', '이 목소리로 정하기');
+    setBtn.disabled = true;
+    for (const x of [voice, ins, txt]) x.oninput = x.onchange = () => { heard = null; setBtn.disabled = true; };
+    tryBtn.onclick = async () => {
+      tryBtn.disabled = true; tryBtn.textContent = '만드는 중…';
+      const v = vals();
+      const r = await fetch(`/api/v2/jobs/${j.id}/capsule/voice/preview`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(v) });
+      tryBtn.disabled = false; tryBtn.textContent = '들어 보기 ▶';
+      if (!r.ok) { const x = await r.json().catch(() => ({})); toast(x.error || '만들지 못했습니다'); return; }
+      player.src = URL.createObjectURL(await r.blob()); player.style.display = ''; player.play().catch(() => {});
+      heard = v; setBtn.disabled = false;
+    };
+    setBtn.onclick = async () => {
+      if (!heard) return;
+      if (!confirm(`메이트 '${target.mateName || target.mateId}'의 목소리를 ${heard.voice}(으)로 정할까요? (앱 대화 음성 · 목소리 듣기에 바로 반영)`)) return;
+      setBtn.disabled = true;
+      const r = await fetch(`/api/v2/jobs/${j.id}/capsule/voice`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(heard) });
+      const x = await r.json().catch(() => ({}));
+      if (!r.ok) { setBtn.disabled = false; toast(x.error || '정하지 못했습니다'); return; }
+      toast(`목소리 ${heard.voice}(으)로 정함`); memo.insp = null; inspCapsule(j);
+    };
+    box.append(w1, w2, w3, w4, tryBtn, setBtn, player);
+    if (cur.voice) {
+      const clr = el('button', 'btn', '목소리 지우기');
+      clr.onclick = async () => {
+        if (!confirm('메이트의 목소리와 샘플을 지울까요? (앱은 백엔드 기본 목소리로 말하고, 목소리 듣기는 빈 칸이 됨)')) return;
+        const r = await fetch(`/api/v2/jobs/${j.id}/capsule/voice/clear`, { method: 'POST' });
+        const x = await r.json().catch(() => ({}));
+        if (!r.ok) { toast(x.error || '지우지 못했습니다'); return; }
+        memo.insp = null; inspCapsule(j);
+      };
+      box.append(clr);
+    }
+    return box;
   }
 
   async function outfitPost(j, path, file, ask, name) {

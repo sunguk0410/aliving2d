@@ -487,7 +487,10 @@ class Handler(SimpleHTTPRequestHandler):
         m = re.fullmatch(r'/api/v2/jobs/([A-Za-z0-9_-]{1,40})/capsule/mate', path)
         if m and JOB_ID.fullmatch(m.group(1)):
             return self._capsule_mate(WORK / m.group(1))
-        m = re.fullmatch(r'/api/v2/jobs/([A-Za-z0-9_-]{1,40})/capsule/media/(illustration|card|voice)(/clear)?', path)
+        m = re.fullmatch(r'/api/v2/jobs/([A-Za-z0-9_-]{1,40})/capsule/voice(/preview|/clear)?', path)
+        if m and JOB_ID.fullmatch(m.group(1)):
+            return self._capsule_voice(WORK / m.group(1), (m.group(2) or '/set')[1:])
+        m = re.fullmatch(r'/api/v2/jobs/([A-Za-z0-9_-]{1,40})/capsule/media/(illustration|card)(/clear)?', path)
         if m and JOB_ID.fullmatch(m.group(1)):
             return self._capsule_media(WORK / m.group(1), m.group(2), bool(m.group(3)))
         m = re.fullmatch(r'/api/v2/jobs/([A-Za-z0-9_-]{1,40})/stop', path)
@@ -647,6 +650,70 @@ class Handler(SimpleHTTPRequestHandler):
         t['media'] = media
         (d / 'capsule_target.json').write_text(json.dumps(t, ensure_ascii=False), encoding='utf-8')
         return self._json({'media': media})
+
+    def _capsule_voice(self, d, action):
+        """The job's mate's voice (Backend_lab ADR 0036). preview: the sample line in that voice (OpenAI), kept as
+        work/<job>/capsule/voice-preview.mp3 with its values. set: that very preview - only if the values are still
+        the same - goes to the bucket's <folder>/media/ and is registered with its voice in one call (all or
+        nothing). clear: the backend forgets the voice and sample (its defaults speak). Kept in capsule_target 'voice'."""
+        import time as _time
+        t = capsule_target(d)
+        if not t.get('mateId'):
+            return self._json({'error': '먼저 모델을 올려 메이트를 정해 주세요'}, 409)
+        C = capsule()
+        try:
+            got = json.loads(self._body(8192) or b'{}')
+        except ValueError:
+            return self._json({'error': '잘못된 요청'}, 400)
+        prev_mp3, prev_json = d / 'capsule' / 'voice-preview.mp3', d / 'capsule' / 'voice-preview.json'
+        if action == 'preview':
+            try:
+                p = C.voice_params(got.get('voice'), got.get('model'), got.get('instructions'), got.get('text'))
+                mp3 = C.speak(p)
+            except (ValueError, RuntimeError) as err:
+                return self._json({'error': str(err)}, 400)
+            (d / 'capsule').mkdir(exist_ok=True)
+            prev_mp3.write_bytes(mp3)
+            prev_json.write_text(json.dumps(p, ensure_ascii=False), encoding='utf-8')
+            self.send_response(200)
+            self.send_header('Content-Type', 'audio/mpeg')
+            self.send_header('Content-Length', str(len(mp3)))
+            self.end_headers()
+            self.wfile.write(mp3)
+            return
+        if not C.info()['backend']['ready']:
+            return self._json({'error': '백엔드 주소와 관리용 토큰을 먼저 넣어 주세요'}, 400)
+        if action == 'clear':
+            try:
+                C.set_voice(int(t['mateId']))
+            except Exception as err:  # noqa: BLE001 - shown on the dashboard
+                return self._json({'error': str(err)}, 400)
+            t.pop('voice', None)
+        else:
+            try:
+                p = C.voice_params(got.get('voice'), got.get('model'), got.get('instructions'), got.get('text'))
+                heard = json.loads(prev_json.read_text(encoding='utf-8'))
+                mp3 = prev_mp3.read_bytes()
+            except ValueError as err:
+                return self._json({'error': str(err)}, 400)
+            except OSError:
+                return self._json({'error': '먼저 들어 보기로 샘플을 만들어 주세요'}, 409)
+            if heard != p:
+                return self._json({'error': '들어 본 뒤 값이 바뀌었습니다. 다시 들어 보고 정해 주세요'}, 409)
+            hist = capsule_history(d)
+            folder = (hist[0].get('name') if hist else '') or ''
+            try:
+                u = C.upload_media(mp3, folder, 'voice')
+            except (ValueError, RuntimeError, OSError) as err:
+                return self._json({'error': str(err)}, 400)
+            try:
+                C.set_voice(int(t['mateId']), p, u['path'])
+            except Exception as err:  # noqa: BLE001 - not registered: the file is undone too
+                C.remove([u['path']])
+                return self._json({'error': f'백엔드 등록 실패 - 올린 파일도 지웠습니다: {err}'}, 400)
+            t['voice'] = dict(p, path=u['path'], url=u['url'], at=_time.time())
+        (d / 'capsule_target.json').write_text(json.dumps(t, ensure_ascii=False), encoding='utf-8')
+        return self._json({'voice': t.get('voice')})
 
     def _outfit_post(self, d, oid, action):
         """Outfits of a job (py/outfit.py): add one (the body is the picture of the top, X-Name its name), delete

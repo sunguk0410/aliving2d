@@ -246,7 +246,7 @@ def set_model(mate_id, model_id):
 MEDIA = {
     'illustration': ('illustrationPath', ('png', 'jpg', 'webp')),   # api.md 31 illustrationUrl (the tall picture)
     'card': ('cardImagePath', ('png', 'jpg', 'webp')),              # api.md 11 · 48 cardImageUrl
-    'voice': ('voiceSamplePath', ('mp3',)),                         # api.md 31 voiceSampleUrl ('목소리 듣기')
+    'voice': ('voiceSamplePath', ('mp3',)),     # the sample file only: it is registered with its voice (set_voice)
 }
 MEDIA_MAX = 10 * 1024 * 1024
 _SIG = ((bytes([0x89]) + b'PNG', 'png'), (bytes([0xFF, 0xD8, 0xFF]), 'jpg'), (b'RIFF', 'webp'),
@@ -283,6 +283,62 @@ def set_images(mate_id, **paths):
     """PATCH the mate's paths: kind=path sets it, kind='' clears it, a kind left out stays as it is."""
     body = {MEDIA[k][0]: v for k, v in paths.items() if k in MEDIA}
     return _api('PATCH', f'/internal/content/mates/{int(mate_id)}/images', body)
+
+
+# ---------------------------------------------------------------- the mate's voice (Backend_lab ADR 0036)
+# The backend speaks the mate's replies (api.md 28) with the voice / model / instructions stored on the mate, so the
+# sample ('목소리 듣기', api.md 31) is made here with the very same values and registered with them in one call.
+# The same rule as the backend's OpenAiTtsClient: tts-1 models take no instructions; the sample is at normal speed.
+TTS_ENDPOINT = 'https://api.openai.com/v1/audio/speech'
+TTS_MODELS = ('gpt-4o-mini-tts', 'tts-1', 'tts-1-hd')
+VOICES = ('alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'nova', 'onyx', 'sage', 'shimmer', 'verse', 'marin', 'cedar')
+
+
+def voice_params(voice, model, instructions, text):
+    """Checked {voice, model, instructions, text}; instructions dropped for tts-1 models (they are not sent)."""
+    voice, model = str(voice or '').strip(), str(model or TTS_MODELS[0]).strip()
+    instructions, text = ' '.join(str(instructions or '').split()), ' '.join(str(text or '').split())
+    if voice not in VOICES:
+        raise ValueError('목소리를 골라 주세요')
+    if model not in TTS_MODELS:
+        raise ValueError('모델은 ' + ' · '.join(TTS_MODELS))
+    if len(instructions) > 1000:
+        raise ValueError('말투 지시는 1000자까지')
+    if not text or len(text) > 300:
+        raise ValueError('샘플 대사는 1~300자')
+    if model.startswith('tts-1'):
+        instructions = ''
+    return {'voice': voice, 'model': model, 'instructions': instructions, 'text': text}
+
+
+def speak(p):
+    """mp3 bytes of p['text'] in that voice (OpenAI, the key of seethrough/redraw.py)."""
+    sys.path.insert(0, os.path.join(ROOT, 'seethrough'))
+    import redraw
+    try:
+        key = redraw._key()
+    except (OSError, ValueError, KeyError):
+        raise RuntimeError('OpenAI 키를 먼저 넣어 주세요') from None
+    body = {'model': p['model'], 'input': p['text'], 'voice': p['voice'], 'response_format': 'mp3'}
+    if p['instructions']:
+        body['instructions'] = p['instructions']
+    r = urllib.request.Request(TTS_ENDPOINT, data=json.dumps(body).encode(), method='POST',
+                               headers={'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json'})
+    try:
+        with urllib.request.urlopen(r, timeout=60) as resp:
+            return resp.read()
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f'OpenAI {e.code}: {e.read().decode("utf-8", "replace")[:300]}') from None
+    except urllib.error.URLError as e:
+        raise RuntimeError(f'OpenAI에 연결하지 못했습니다: {e.reason}') from None
+
+
+def set_voice(mate_id, p=None, sample_path=None):
+    """PUT the mate's voice and its sample together (all four fields; p=None clears them: the backend's defaults)."""
+    p = p or {}
+    return _api('PUT', f'/internal/content/mates/{int(mate_id)}/voice',
+                {'voice': p.get('voice'), 'model': p.get('model'), 'instructions': p.get('instructions') or None,
+                 'samplePath': sample_path})
 
 
 # ---------------------------------------------------------------- SQL (a record of what was registered)

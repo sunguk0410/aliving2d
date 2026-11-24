@@ -102,9 +102,13 @@ class ServeTests(unittest.TestCase):
             self.assertEqual(req.call_args.args[4]['x-upsert'], 'false')
             api.assert_called_with('PATCH', '/internal/content/mates/7/images', {'illustrationPath': got['path']})
             self.assertIn('illustration', json.loads((d / 'capsule_target.json').read_text(encoding='utf-8'))['media'])
-            # wrong kind of file: not sent
+            # the voice sample is not a media upload (it goes with its voice: /capsule/voice)
             req.reset_mock()
             code, _, _ = self.request('POST', f'/api/v2/jobs/{d.name}/capsule/media/voice', png, origin)
+            self.assertEqual(code, 404)
+            req.assert_not_called()
+            # a file that is not a picture: not sent
+            code, _, _ = self.request('POST', f'/api/v2/jobs/{d.name}/capsule/media/card', b'ID3' + b'\0' * 20, origin)
             self.assertEqual(code, 400)
             req.assert_not_called()
             # the backend refuses: the file is deleted again, nothing remembered
@@ -122,6 +126,65 @@ class ServeTests(unittest.TestCase):
             self.assertEqual(json.loads(data)['media'], {})
             # other pages cannot post
             self.assertNotEqual(self.request('POST', url, png, {'Origin': 'http://evil.example'})[0], 200)
+
+    def test_capsule_voice(self):
+        """The mate's voice: hear a sample, then that very sample goes up with its values in one PUT."""
+        import tempfile
+        from unittest import mock
+        import serve
+        C = serve.capsule()
+        mp3 = b'ID3' + b'\0' * 40
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(serve, 'WORK', Path(tmp)), \
+                mock.patch.object(C, 'info', return_value={'ready': True, 'backend': {'ready': True}}), \
+                mock.patch.object(C, '_conf', return_value={'url': 'https://x.supabase.co', 'key': 'k'}), \
+                mock.patch.object(C, 'speak', return_value=mp3) as speak, mock.patch.object(C, '_req') as req, \
+                mock.patch.object(C, '_api') as api, mock.patch.object(C, 'remove', return_value=[]) as rm:
+            d = Path(tmp) / '1116-000000-abcd'
+            d.mkdir()
+            (d / 'status.json').write_text(json.dumps({'id': d.name, 'state': 'done', 'steps': {}}), encoding='utf-8')
+            (d / 'capsule_target.json').write_text(json.dumps({'mateId': 7, 'mateName': '채린'}), encoding='utf-8')
+            (d / 'capsule.json').write_text(json.dumps([{'name': 'chaerin', 'version': 3}]), encoding='utf-8')
+            origin = {'Origin': f'http://127.0.0.1:{self.server.server_port}', 'Content-Type': 'application/json'}
+            base = f'/api/v2/jobs/{d.name}/capsule/voice'
+            v = {'voice': 'nova', 'model': 'gpt-4o-mini-tts', 'instructions': '다정하게  말한다.', 'text': '안녕, 나 채린.'}
+            # not heard yet: refused
+            self.assertEqual(self.request('POST', base, json.dumps(v).encode(), origin)[0], 409)
+            code, data, head = self.request('POST', base + '/preview', json.dumps(v).encode(), origin)
+            self.assertEqual(code, 200)
+            self.assertEqual(head['Content-Type'], 'audio/mpeg')
+            self.assertEqual(data, mp3)
+            self.assertEqual(speak.call_args.args[0]['instructions'], '다정하게 말한다.')
+            # changed after hearing: refused
+            other = dict(v, voice='coral')
+            self.assertEqual(self.request('POST', base, json.dumps(other).encode(), origin)[0], 409)
+            code, data, _ = self.request('POST', base, json.dumps(v).encode(), origin)
+            self.assertEqual(code, 200, data)
+            got = json.loads(data)['voice']
+            self.assertRegex(got['path'], r'^chaerin/media/voice-\d{8}-\d{6}\.mp3$')
+            self.assertEqual(req.call_args.args[3], 'audio/mpeg')
+            api.assert_called_with('PUT', '/internal/content/mates/7/voice',
+                                   {'voice': 'nova', 'model': 'gpt-4o-mini-tts', 'instructions': '다정하게 말한다.',
+                                    'samplePath': got['path']})
+            # tts-1 takes no instructions: none sent, none stored
+            t1 = dict(v, model='tts-1')
+            self.request('POST', base + '/preview', json.dumps(t1).encode(), origin)
+            self.assertEqual(speak.call_args.args[0]['instructions'], '')
+            # the backend refuses: the uploaded sample is deleted, the old voice stays
+            api.side_effect = RuntimeError('백엔드 400')
+            code, data, _ = self.request('POST', base, json.dumps(t1).encode(), origin)
+            self.assertEqual(code, 400)
+            self.assertTrue(rm.called)
+            self.assertEqual(json.loads((d / 'capsule_target.json').read_text(encoding='utf-8'))['voice']['voice'], 'nova')
+            # bad values
+            api.side_effect = None
+            bad = dict(v, voice='robot')
+            self.assertEqual(self.request('POST', base + '/preview', json.dumps(bad).encode(), origin)[0], 400)
+            # clear: PUT with nothing (the backend's defaults)
+            code, data, _ = self.request('POST', base + '/clear', b'{}', origin)
+            self.assertEqual(code, 200)
+            api.assert_called_with('PUT', '/internal/content/mates/7/voice',
+                                   {'voice': None, 'model': None, 'instructions': None, 'samplePath': None})
+            self.assertIsNone(json.loads(data)['voice'])
 
     def test_job_extras_option(self):
         import tempfile
