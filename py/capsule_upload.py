@@ -279,6 +279,50 @@ def upload_media(data, name, kind):
     return {'kind': kind, 'path': path, 'url': cdn_base(_conf()['url'], bucket) + '/' + path}
 
 
+ILLUSTRATION_SIZE = (1200, 1800)     # 2:3, the whole base illustration (api.md 31 illustrationUrl)
+CARD_SIZE = (600, 800)               # 3:4 around the face (api.md 11 · 48 cardImageUrl)
+
+
+def auto_images(job_dir):
+    """The mate's pictures made from the job's own base illustration (base_2x.png, the waist-up GPT picture the model
+    is made from): the illustration is all of it, the card a 3:4 crop from the top of the head (head_box.json, in
+    base_2x coordinates) down to the chest. Returns ({kind: webp bytes}, source hash) - same hash, same pictures."""
+    import hashlib
+    import io
+    from PIL import Image
+    base = os.path.join(job_dir, 'base_2x.png')
+    if not os.path.exists(base):
+        raise FileNotFoundError('원화(base_2x.png)가 아직 없습니다')
+    with open(base, 'rb') as f:
+        raw = f.read()
+    try:
+        box = json.load(open(os.path.join(job_dir, 'head_box.json'), encoding='utf-8'))
+    except (OSError, ValueError):
+        box = None
+    src = hashlib.sha1(raw + json.dumps(box, sort_keys=True).encode()).hexdigest()[:16]
+    im = Image.open(io.BytesIO(raw)).convert('RGB')
+    w, h = im.size
+
+    def webp(img, size):
+        img = img.copy()
+        img.thumbnail(size, Image.LANCZOS)
+        out = io.BytesIO()
+        img.save(out, 'WEBP', quality=88, method=6)
+        return out.getvalue()
+
+    if box:      # the head box: hair top to a little neck; the card is 1.25 head boxes wide, from just above it
+        cw = min(w, int(round(box['size'] * 1.25)))
+        cx, top = box['x0'] + box['size'] / 2, box['y0'] - 0.04 * box['size']
+    else:        # no box (an old job): the top middle of the picture
+        cw, cx, top = int(w * 0.65), w / 2, 0
+    ch = min(h, int(round(cw * CARD_SIZE[1] / CARD_SIZE[0])))
+    cw = int(round(ch * CARD_SIZE[0] / CARD_SIZE[1]))
+    x0 = int(round(min(max(cx - cw / 2, 0), w - cw)))
+    y0 = int(round(min(max(top, 0), h - ch)))
+    card = im.crop((x0, y0, x0 + cw, y0 + ch)).resize(CARD_SIZE, Image.LANCZOS)   # exactly 3:4 (rounding)
+    return {'illustration': webp(im, ILLUSTRATION_SIZE), 'card': webp(card, CARD_SIZE)}, src
+
+
 def set_images(mate_id, **paths):
     """PATCH the mate's paths: kind=path sets it, kind='' clears it, a kind left out stays as it is."""
     body = {MEDIA[k][0]: v for k, v in paths.items() if k in MEDIA}

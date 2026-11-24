@@ -607,14 +607,25 @@
     const media = el('div', 'sec');
     if (target.mateId && c.ready && c.backend && c.backend.ready) {
       media.append(el('h3', null, '메이트 이미지 · 목소리'));
-      media.append(el('p', 'hint', `메이트 '${target.mateName || target.mateId}'에 바로 반영됩니다. 파일은 live2d-model/<폴더>/media/ 에 매번 새 이름으로 올라갑니다 (덮어쓰지 않음).`));
+      media.append(el('p', 'hint', `메이트 '${target.mateName || target.mateId}'에 바로 반영됩니다. 세로 일러스트와 카드는 모델을 올릴 때 원화(상반신 그림)로 자동으로 만들어집니다. 직접 올린 그림은 자동으로 바꾸지 않습니다. 파일은 live2d-model/<폴더>/media/ 에 매번 새 이름으로 올라갑니다.`));
+      const regen = el('button', 'btn', '원화로 다시 만들기');
+      regen.title = '세로 일러스트(원화 전체)와 카드(얼굴 중심 3:4)를 원화로 다시 만들어 올립니다. 직접 올린 그림도 바뀝니다';
+      regen.onclick = async () => {
+        if (!confirm('세로 일러스트와 카드 이미지를 원화로 다시 만들어 올릴까요? (직접 올린 그림도 바뀜, 실제 서비스에 바로 반영)')) return;
+        regen.disabled = true; regen.textContent = '만드는 중…';
+        const r = await fetch(`/api/v2/jobs/${j.id}/capsule/media/auto`, { method: 'POST' });
+        const x = await r.json().catch(() => ({}));
+        if (!r.ok) { regen.disabled = false; regen.textContent = '원화로 다시 만들기'; toast(x.error || '만들지 못했습니다'); return; }
+        toast('세로 일러스트 · 카드를 원화로 만들었습니다'); memo.insp = null; inspCapsule(j);
+      };
+      media.append(regen);
       const now = target.media || {};
       for (const [kind, label, accept, hint] of [
         ['illustration', '세로 일러스트', 'image/png,image/jpeg,image/webp', '메이트 상세 · 홈 다시 연결하기 · 리포트'],
         ['card', '카드 이미지', 'image/png,image/jpeg,image/webp', '홈 메이트 카드 · 로그인 화면'],
       ]) {
         const row = el('div', 'up'), cur = now[kind];
-        row.append(el('div', 'nm', label), el('p', 'hint', hint));
+        row.append(el('div', 'nm', label + (cur ? (cur.auto ? ' · 원화로 자동' : ' · 직접 올림') : '')), el('p', 'hint', hint));
         if (cur) {
           if (kind === 'voice') { const a = el('audio'); a.controls = true; a.src = cur.url; a.style.width = '100%'; row.append(a); }
           else { const im = el('img'); im.src = cur.url; im.alt = label; im.style.cssText = 'max-width:100%;max-height:160px;border-radius:7px;display:block;margin:4px 0'; row.append(im); }
@@ -660,8 +671,9 @@
       const a = el('a', 'k', u.url); a.href = u.url; a.target = '_blank'; a.rel = 'noopener'; it.append(a);
       const reg = el('p', 'k');
       reg.textContent = (u.modelId ? `모델 #${u.modelId}` : u.registerError ? `등록 실패: ${u.registerError}` : '백엔드 등록 안 됨')
-        + (u.mateId ? ` · 메이트 ${u.mateName || ''} #${u.mateId}에 붙음` : u.attachError ? ` · 붙이기 실패: ${u.attachError}` : '');
-      if ((u.registerError && !u.modelId) || u.attachError) reg.style.color = 'var(--bad)';
+        + (u.mateId ? ` · 메이트 ${u.mateName || ''} #${u.mateId}에 붙음` : u.attachError ? ` · 붙이기 실패: ${u.attachError}` : '')
+        + (u.imagesError ? ` · 이미지 자동 등록 실패: ${u.imagesError}` : '');
+      if ((u.registerError && !u.modelId) || u.attachError || u.imagesError) reg.style.color = 'var(--bad)';
       it.append(reg);
       const det = el('details'), sm = el('summary', 'k', '등록 SQL (기록)'); det.append(sm);
       const ta = el('textarea'); ta.readOnly = true; ta.value = u.sql || ''; ta.rows = 6; det.append(ta);

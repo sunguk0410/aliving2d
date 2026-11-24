@@ -87,6 +87,37 @@ def capsule_attach(C, d, u, spec=None):
     return u
 
 
+def capsule_auto_images(C, d, force=False):
+    """The mate's illustration and card made from the job's base illustration (capsule_upload.auto_images), sent
+    up and registered in one PATCH; undone if the backend refuses. A picture put in by hand is kept unless force
+    (the dashboard's 「원화로 다시 만들기」); the same base illustration is not sent again. Returns the kinds sent."""
+    import time as _time
+    t = capsule_target(d)
+    if not t.get('mateId'):
+        raise ValueError('먼저 모델을 올려 메이트를 정해 주세요')
+    hist = capsule_history(d)
+    folder = (hist[0].get('name') if hist else '') or ''
+    imgs, src = C.auto_images(str(d))
+    media = dict(t.get('media') or {})
+    kinds = [k for k in ('illustration', 'card')
+             if force or not media.get(k) or (media[k].get('auto') and media[k].get('src') != src)]
+    if not kinds:
+        return []
+    sent = []
+    try:
+        for k in kinds:
+            sent.append(dict(C.upload_media(imgs[k], folder, k), auto=True, src=src, at=_time.time()))
+        C.set_images(int(t['mateId']), **{u['kind']: u['path'] for u in sent})
+    except BaseException:
+        C.remove([u['path'] for u in sent])
+        raise
+    for u in sent:
+        media[u['kind']] = u
+    t['media'] = media
+    (d / 'capsule_target.json').write_text(json.dumps(t, ensure_ascii=False), encoding='utf-8')
+    return kinds
+
+
 def capsule_history(d):
     try:
         return json.loads((d / 'capsule.json').read_text(encoding='utf-8'))
@@ -490,6 +521,16 @@ class Handler(SimpleHTTPRequestHandler):
         m = re.fullmatch(r'/api/v2/jobs/([A-Za-z0-9_-]{1,40})/capsule/voice(/preview|/clear)?', path)
         if m and JOB_ID.fullmatch(m.group(1)):
             return self._capsule_voice(WORK / m.group(1), (m.group(2) or '/set')[1:])
+        m = re.fullmatch(r'/api/v2/jobs/([A-Za-z0-9_-]{1,40})/capsule/media/auto', path)
+        if m and JOB_ID.fullmatch(m.group(1)):       # 「원화로 다시 만들기」: replaces pictures put in by hand too
+            C = capsule()
+            if not C.info()['backend']['ready']:
+                return self._json({'error': '백엔드 주소와 관리용 토큰을 먼저 넣어 주세요'}, 400)
+            try:
+                sent = capsule_auto_images(C, WORK / m.group(1), force=True)
+            except Exception as err:  # noqa: BLE001 - shown on the dashboard
+                return self._json({'error': str(err)}, 400)
+            return self._json({'sent': sent, 'media': capsule_target(WORK / m.group(1)).get('media') or {}})
         m = re.fullmatch(r'/api/v2/jobs/([A-Za-z0-9_-]{1,40})/capsule/media/(illustration|card)(/clear)?', path)
         if m and JOB_ID.fullmatch(m.group(1)):
             return self._capsule_media(WORK / m.group(1), m.group(2), bool(m.group(3)))
@@ -576,6 +617,11 @@ class Handler(SimpleHTTPRequestHandler):
                 capsule_attach(C, d, res, got.get('mate'))
             except Exception as err:  # noqa: BLE001 - shown on the dashboard
                 res['attachError'] = f'{err}'
+            if res.get('mateId'):                    # its pictures from the base illustration (the model stays up)
+                try:
+                    res['images'] = capsule_auto_images(C, d)
+                except Exception as err:  # noqa: BLE001 - shown on the dashboard
+                    res['imagesError'] = f'{err}'
         sql = C.sql(str(bundle), res['prefix'], scale=scale, title=f'{name} v{res["version"]} (작업 {job_id})')
         (d / 'capsule').mkdir(exist_ok=True)
         fn = f'{name}-v{res["version"]}.sql'
@@ -607,6 +653,11 @@ class Handler(SimpleHTTPRequestHandler):
         except Exception as err:  # noqa: BLE001 - shown on the dashboard
             (d / 'capsule.json').write_text(json.dumps(hist, ensure_ascii=False, indent=1), encoding='utf-8')
             return self._json({'error': str(err)}, 400)
+        try:                                          # its pictures from the base illustration
+            u['images'] = capsule_auto_images(C, d)
+            u.pop('imagesError', None)
+        except Exception as err:  # noqa: BLE001 - shown on the dashboard
+            u['imagesError'] = f'{err}'
         (d / 'capsule.json').write_text(json.dumps(hist, ensure_ascii=False, indent=1), encoding='utf-8')
         return self._json(u)
 

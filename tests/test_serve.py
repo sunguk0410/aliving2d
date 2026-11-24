@@ -127,6 +127,52 @@ class ServeTests(unittest.TestCase):
             # other pages cannot post
             self.assertNotEqual(self.request('POST', url, png, {'Origin': 'http://evil.example'})[0], 200)
 
+    def test_capsule_auto_images(self):
+        """Illustration and card from the base illustration: made once, kept when put in by hand, again on force."""
+        import tempfile
+        from unittest import mock
+        from PIL import Image
+        import serve
+        C = serve.capsule()
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(C, '_conf', return_value={'url': 'https://x.supabase.co', 'key': 'k'}), \
+                mock.patch.object(C, '_req') as req, mock.patch.object(C, '_api') as api, \
+                mock.patch.object(C, 'remove', return_value=[]) as rm:
+            d = Path(tmp)
+            Image.new('RGB', (400, 600), (200, 180, 160)).save(d / 'base_2x.png')
+            (d / 'head_box.json').write_text(json.dumps({'x0': 120, 'y0': 20, 'size': 160}), encoding='utf-8')
+            (d / 'capsule_target.json').write_text(json.dumps({'mateId': 7, 'mateName': '채린'}), encoding='utf-8')
+            (d / 'capsule.json').write_text(json.dumps([{'name': 'chaerin', 'version': 3}]), encoding='utf-8')
+
+            imgs, src = C.auto_images(str(d))
+            self.assertEqual(C.media_type(imgs['card']), 'webp')
+            import io
+            self.assertEqual(Image.open(io.BytesIO(imgs['card'])).size[0] * 4, Image.open(io.BytesIO(imgs['card'])).size[1] * 3)
+            self.assertEqual(Image.open(io.BytesIO(imgs['illustration'])).size, (400, 600))
+
+            self.assertEqual(serve.capsule_auto_images(C, d), ['illustration', 'card'])
+            path, body = api.call_args.args[1], api.call_args.args[2]
+            self.assertEqual(path, '/internal/content/mates/7/images')
+            self.assertRegex(body['illustrationPath'], r'^chaerin/media/illustration-.*\.webp$')
+            self.assertRegex(body['cardImagePath'], r'^chaerin/media/card-.*\.webp$')
+            self.assertEqual(req.call_count, 2)
+            # the same base illustration: nothing sent again
+            self.assertEqual(serve.capsule_auto_images(C, d), [])
+            # a card put in by hand stays when the base illustration changes; the auto illustration is made again
+            t = json.loads((d / 'capsule_target.json').read_text(encoding='utf-8'))
+            t['media']['card'] = {'kind': 'card', 'path': 'chaerin/media/card-hand.png', 'url': 'u'}
+            (d / 'capsule_target.json').write_text(json.dumps(t), encoding='utf-8')
+            Image.new('RGB', (400, 600), (10, 20, 30)).save(d / 'base_2x.png')
+            self.assertEqual(serve.capsule_auto_images(C, d), ['illustration'])
+            self.assertEqual(serve.capsule_auto_images(C, d, force=True), ['illustration', 'card'])
+            # the backend refuses: both files deleted, the record unchanged
+            before = (d / 'capsule_target.json').read_text(encoding='utf-8')
+            api.side_effect = RuntimeError('백엔드 400')
+            with self.assertRaises(RuntimeError):
+                serve.capsule_auto_images(C, d, force=True)
+            self.assertEqual(len(rm.call_args.args[0]), 2)
+            self.assertEqual((d / 'capsule_target.json').read_text(encoding='utf-8'), before)
+
     def test_capsule_voice(self):
         """The mate's voice: hear a sample, then that very sample goes up with its values in one PUT."""
         import tempfile
