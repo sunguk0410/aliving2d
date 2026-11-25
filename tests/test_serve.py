@@ -100,6 +100,8 @@ class ServeTests(unittest.TestCase):
             self.assertRegex(got['path'], r'^chaerin/media/illustration-\d{8}-\d{6}\.png$')
             self.assertEqual(req.call_args.args[1], f'/storage/v1/object/live2d-model/{got["path"]}')
             self.assertEqual(req.call_args.args[4]['x-upsert'], 'false')
+            # served with a long cache (a bare '31536000' came back as 'private, no-cache')
+            self.assertEqual(req.call_args.args[4]['cache-control'], 'public, max-age=31536000, immutable')
             api.assert_called_with('PATCH', '/internal/content/mates/7/images', {'illustrationPath': got['path']})
             self.assertIn('illustration', json.loads((d / 'capsule_target.json').read_text(encoding='utf-8'))['media'])
             # the voice sample is not a media upload (it goes with its voice: /capsule/voice)

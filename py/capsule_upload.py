@@ -29,6 +29,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONF = os.path.join(ROOT, '.local', 'supabase.json')
 BUCKET = 'live2d-model'
 NAME = re.compile(r'[a-z0-9][a-z0-9_-]{0,39}')     # Supabase keys: no Korean, no spaces (ADR 0024)
+# the Cache-Control every uploaded file is served with: a path never changes (new version folder / new media name).
+# Storage keeps the header as it is given - the bare '31536000' sent before was served as 'private, no-cache'
+CACHE = 'public, max-age=31536000, immutable'
 
 
 # ---------------------------------------------------------------- settings
@@ -147,7 +150,7 @@ def upload(bundle, name, progress=None):
             if rel.endswith('.json'):
                 ctype = 'application/json'
             _req('POST', f'/storage/v1/object/{bucket}/{prefix}{rel}', data, ctype,
-                 {'x-upsert': 'false', 'cache-control': '31536000'})    # a version folder never changes
+                 {'x-upsert': 'false', 'cache-control': CACHE})    # a version folder never changes
             sent.append(prefix + rel)
             if progress:
                 progress(i + 1, len(files))
@@ -275,7 +278,7 @@ def upload_media(data, name, kind):
     bucket = _conf().get('bucket', BUCKET)
     path = f'{name}/media/{kind}-{time.strftime("%Y%m%d-%H%M%S")}.{ext}'
     _req('POST', f'/storage/v1/object/{bucket}/{path}', data, _CTYPE[ext],
-         {'x-upsert': 'false', 'cache-control': '31536000'})
+         {'x-upsert': 'false', 'cache-control': CACHE})
     return {'kind': kind, 'path': path, 'url': cdn_base(_conf()['url'], bucket) + '/' + path}
 
 
