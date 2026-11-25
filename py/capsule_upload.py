@@ -174,8 +174,67 @@ def remove(paths, bucket=None):
     return []
 
 
+# ---------------------------------------------------------------- the Aliving2D runtime (engine · player · reactions)
+# Backend_lab #221: live2d_models.engine_path · player_path · reactions_path (bucket-relative) -> the API's engineUrl ·
+# playerUrl · reactionsUrl; the web front draws an ALIVING2D_V2 model only when they are set. One shared folder
+# aliving2d/v<n>/ for every model, a new version only when a file changed (manifest.json = their hash, sent last)
+RUNTIME_DIR = 'aliving2d'
+RUNTIME = (('engine.js', 'engine.js', 'enginePath'), ('player.js', 'player.js', 'playerPath'),
+           ('reactions.json', 'reactions.default.json', 'reactionsPath'))   # (in the bucket, in engine/, API field)
+
+
+def runtime_hash():
+    import hashlib
+    h = hashlib.sha256()
+    for dst, src, _ in RUNTIME:
+        with open(os.path.join(ROOT, 'engine', src), 'rb') as f:
+            h.update(dst.encode() + b'\0' + f.read() + b'\0')
+    return h.hexdigest()
+
+
+def runtime_paths(prefix):
+    return {field: prefix + dst for dst, _, field in RUNTIME}
+
+
+def runtime():
+    """The runtime in the bucket as the API's fields {enginePath, playerPath, reactionsPath}: the latest
+    aliving2d/v<n>/ if its manifest matches engine/ here, otherwise uploaded to v<n+1>/ (all or nothing)."""
+    bucket = _conf().get('bucket', BUCKET)
+    sha = runtime_hash()
+    vs = versions(RUNTIME_DIR, bucket)
+    if vs:
+        try:
+            got = _req('GET', f'/storage/v1/object/{bucket}/{RUNTIME_DIR}/v{vs[-1]}/manifest.json')
+        except RuntimeError:
+            got = {}
+        if isinstance(got, dict) and got.get('sha256') == sha:
+            return runtime_paths(f'{RUNTIME_DIR}/v{vs[-1]}/')
+    prefix = f'{RUNTIME_DIR}/v{max(vs, default=0) + 1}/'
+    sent = []
+    try:
+        for dst, src, _ in RUNTIME:
+            with open(os.path.join(ROOT, 'engine', src), 'rb') as f:
+                data = f.read()
+            ctype = 'application/json' if dst.endswith('.json') else 'text/javascript'
+            _req('POST', f'/storage/v1/object/{bucket}/{prefix}{dst}', data, ctype,
+                 {'x-upsert': 'false', 'cache-control': CACHE})
+            sent.append(prefix + dst)
+        _req('POST', f'/storage/v1/object/{bucket}/{prefix}manifest.json',
+             json.dumps({'sha256': sha, 'files': [d for d, _, _ in RUNTIME], 'at': time.time()}).encode(),
+             'application/json', {'x-upsert': 'false', 'cache-control': CACHE})
+    except BaseException:
+        remove(sent, bucket)
+        raise
+    return runtime_paths(prefix)
+
+
+def set_runtime(model_id, rt=None):
+    """PUT /internal/content/models/{id}/runtime: an already registered model's runtime paths."""
+    return _api('PUT', f'/internal/content/models/{int(model_id)}/runtime', rt or runtime())
+
+
 # ---------------------------------------------------------------- the backend's content admin API (ADR 0033)
-def payload(bundle, prefix, scale=1.0, offset=(0, 0)):
+def payload(bundle, prefix, scale=1.0, offset=(0, 0), rt=None):
     """POST /internal/content/models body: the model, its expressions / motions, and the reaction table
     (engine/reactions.default.json = the backend seed's rows) pointing at expression names."""
     m = json.load(open(os.path.join(bundle, 'model.json'), encoding='utf-8'))
@@ -198,7 +257,7 @@ def payload(bundle, prefix, scale=1.0, offset=(0, 0)):
             'expressions': [{'name': e['name'], 'label': e.get('label') or e['name'], 'file': e['file']} for e in ex],
             'motions': [{'group': x['group'], 'name': x['name'], 'label': x.get('label') or x['name'], 'file': x['file']}
                         for x in mo],
-            'reactions': reacts}
+            'reactions': reacts, **(rt or {})}
 
 
 def _api(method, path, body):
@@ -230,8 +289,8 @@ def _api(method, path, body):
 
 
 def register(bundle, prefix, scale=1.0, offset=(0, 0)):
-    """{modelId, ...} - the model's rows in the backend's database."""
-    return _api('POST', '/internal/content/models', payload(bundle, prefix, scale, offset))
+    """{modelId, ...} - the model's rows in the backend's database, with the runtime it is drawn with."""
+    return _api('POST', '/internal/content/models', payload(bundle, prefix, scale, offset, runtime()))
 
 
 def create_mate(name, one_liner=None, model_id=None, intro=None, hashtags=()):
@@ -449,6 +508,13 @@ def sql(bundle, prefix, scale=1.0, offset=(0, 0), title=''):
 
 
 if __name__ == '__main__':
+    if sys.argv[1:2] == ['--runtime']:              # python py/capsule_upload.py --runtime <modelId> ...
+        rt = runtime()
+        print(rt)
+        for mid in sys.argv[2:]:
+            set_runtime(mid, rt)
+            print(f'model {mid}: ok')
+        sys.exit(0)
     b, n = sys.argv[1], sys.argv[2]
     res = upload(b, n, lambda i, k: print(f'\r{i}/{k}', end='', flush=True))
     print('\n' + res['url'])

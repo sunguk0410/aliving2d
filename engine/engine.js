@@ -58,6 +58,7 @@ void main() { o = texture(uTex, vUv); }`;
   function loadImage(url) {
     return new Promise((ok, bad) => {
       const im = new Image();
+      im.crossOrigin = 'anonymous';   // parts on a CDN (Supabase): WebGL refuses cross-origin pixels without CORS
       im.onload = () => ok(im);
       im.onerror = () => bad(new Error('image ' + url));
       im.src = url;
