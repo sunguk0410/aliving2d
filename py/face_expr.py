@@ -385,6 +385,9 @@ def add_eye_fx(rig):
                 p.opacity['heartEyes'] = ([0.0, 1.0], [1.0, 0.0])
 
 
+ROUND_CORNERS = 0.5    # how much a narrowed mouth fills out up and down at its corners (0 = the old diamond)
+
+
 def add_mouth_wide(rig):
     """Every mouth part narrows (-1: 0.6x, a little taller) or widens (+1: 1.3x, a little flatter) about the mouth's
     centre - the closed line and the open drawing alike, so the vowels i / u / e / o come from one drawing."""
@@ -401,7 +404,14 @@ def add_mouth_wide(rig):
         P = p.warp.rest
         d = P - c
         z = np.zeros_like(P)
-        narrow = np.stack([d[..., 0] * -0.4, d[..., 1] * 0.12], -1).astype(np.float32)
+        # narrowing alone keeps the pointed corners: a small open mouth (the lens) becomes a diamond. A round o / O
+        # (2026-11-25): toward the corners the mouth also opens up and down (an ellipse is fuller there than a
+        # diamond), more the closer to the corner
+        a = p.rgba[..., 3] > 0.3
+        pxs = np.nonzero(a)[1] if a.any() else xs
+        half = max(1.0, (pxs.max() - pxs.min()) / 2)
+        u = np.clip(np.abs(d[..., 0]) / half, 0, 1)
+        narrow = np.stack([d[..., 0] * -0.4, d[..., 1] * (0.12 + ROUND_CORNERS * u * u)], -1).astype(np.float32)
         wide = np.stack([d[..., 0] * 0.3, d[..., 1] * -0.15], -1).astype(np.float32)
         p.keys['mouthWide'] = {-1.0: narrow, 0.0: z, 1.0: wide}
 
