@@ -157,6 +157,7 @@ def v2_jobs():
                 if j['options'].get('name'):         # renamed on a dashboard
                     j['name'] = j['options']['name']
                 j['outfits'] = outfit_list(d)
+                j['outfitBase'] = outfits_file(d).get('base') or {}
                 out.append(j)
     out.sort(key=lambda j: j.get('created', 0), reverse=True)
     return out
@@ -186,9 +187,59 @@ def outfit_list(d):
     return out
 
 
-def save_outfits(d, items):
-    keep = [{k: o[k] for k in ('id', 'name', 'file') if k in o} for o in items]
-    (d / 'outfits.json').write_text(json.dumps({'list': keep}, ensure_ascii=False), encoding='utf-8')
+def outfits_file(d):
+    try:
+        return json.loads((d / 'outfits.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+
+
+def save_outfits(d, items, base=None):
+    """list: [{id, name, file, code, image}] (code = the capsule outfit code, image = its picture in the bucket);
+    base: the picture's own clothes {code, image} (kept as it is when not given)."""
+    keep = [{k: o[k] for k in ('id', 'name', 'file', 'code', 'image') if k in o} for o in items]
+    got = {'list': keep}
+    b = outfits_file(d).get('base') if base is None else base
+    if b:
+        got['base'] = b
+    (d / 'outfits.json').write_text(json.dumps(got, ensure_ascii=False), encoding='utf-8')
+
+
+def capsule_outfits(C, d, folder=None):
+    """The job's mate's outfits in the capsule (Backend_lab ADR 0041 · #265): every outfit with a code - the
+    picture's own clothes too - with its picture (sent to the bucket once per picture), registered as a whole
+    (the backend deletes outfits not sent, so nothing is sent while no outfit has a code). No model of its own:
+    the outfits are inside the mate's model (setOutfit; the front finds the label = the code). Returns the codes."""
+    t = capsule_target(d)
+    if not t.get('mateId'):
+        return None
+    items, base = outfit_list(d), dict(outfits_file(d).get('base') or {})
+    todo = [(o, d / 'outfits' / o['id'] / 'outfit.png') for o in items if o.get('code') and o.get('status') == 'done']
+    if base.get('code'):
+        todo.insert(0, (base, d / 'base_2x.png'))
+    if not todo:
+        return []
+    if not folder:
+        hist = capsule_history(d)
+        folder = (hist[0].get('name') if hist else '') or ''
+    sent, rows = [], []
+    try:
+        for o, png in todo:
+            img = o.get('image') or {}
+            if png.is_file():
+                data, src = C.outfit_image(str(png))
+                if img.get('src') != src:
+                    u = C.upload_outfit_image(data, folder, o['code'])
+                    sent.append(u['path'])
+                    img = o['image'] = {'path': u['path'], 'src': src}
+            rows.append({'code': o['code'], 'name': (o.get('name') or '기본 옷')[:40], 'imagePath': img.get('path'),
+                         'modelId': None})
+        C.set_outfits(int(t['mateId']), rows)
+    except BaseException:
+        C.remove(sent)
+        raise
+    save_outfits(d, items, base or None)
+    return [r['code'] for r in rows]
 
 
 def v2_start(job_dir, start=None):
@@ -474,6 +525,9 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json({'id': m.group(1)}, 202)
         if path == '/api/v2/expressions':
             return self._save_expression()
+        m = re.fullmatch(r'/api/v2/jobs/([A-Za-z0-9_-]{1,40})/outfits/(o[0-9a-f]{4,12}|base)/code', path)
+        if m and JOB_ID.fullmatch(m.group(1)):
+            return self._outfit_code(WORK / m.group(1), m.group(2))
         m = re.fullmatch(r'/api/v2/jobs/([A-Za-z0-9_-]{1,40})/outfits(?:/(o[0-9a-f]{4,12})/(delete|retry))?', path)
         if m and JOB_ID.fullmatch(m.group(1)):
             return self._outfit_post(WORK / m.group(1), m.group(2), m.group(3))
@@ -622,6 +676,10 @@ class Handler(SimpleHTTPRequestHandler):
                     res['images'] = capsule_auto_images(C, d)
                 except Exception as err:  # noqa: BLE001 - shown on the dashboard
                     res['imagesError'] = f'{err}'
+                try:                                 # the outfits with a capsule code (ADR 0041)
+                    res['outfitCodes'] = capsule_outfits(C, d, name)
+                except Exception as err:  # noqa: BLE001 - shown on the dashboard (the model stays up)
+                    res['outfitsError'] = f'{err}'
         sql = C.sql(str(bundle), res['prefix'], scale=scale, title=f'{name} v{res["version"]} (작업 {job_id})')
         (d / 'capsule').mkdir(exist_ok=True)
         fn = f'{name}-v{res["version"]}.sql'
@@ -658,6 +716,11 @@ class Handler(SimpleHTTPRequestHandler):
             u.pop('imagesError', None)
         except Exception as err:  # noqa: BLE001 - shown on the dashboard
             u['imagesError'] = f'{err}'
+        try:                                          # the outfits with a capsule code (ADR 0041)
+            u['outfitCodes'] = capsule_outfits(C, d, u.get('name'))
+            u.pop('outfitsError', None)
+        except Exception as err:  # noqa: BLE001 - shown on the dashboard
+            u['outfitsError'] = f'{err}'
         (d / 'capsule.json').write_text(json.dumps(hist, ensure_ascii=False, indent=1), encoding='utf-8')
         return self._json(u)
 
@@ -765,6 +828,43 @@ class Handler(SimpleHTTPRequestHandler):
             t['voice'] = dict(p, path=u['path'], url=u['url'], at=_time.time())
         (d / 'capsule_target.json').write_text(json.dumps(t, ensure_ascii=False), encoding='utf-8')
         return self._json({'voice': t.get('voice')})
+
+    def _outfit_code(self, d, oid):
+        """An outfit's capsule code ({code}, '' = none; oid 'base' = the picture's own clothes). The model's label
+        becomes the code at once (bundles/<job>/model.json, no rig) and the mate's outfits are registered again
+        when it has a mate. The app's model shows the new label from the next upload."""
+        sys.path.insert(0, os.path.join(ROOT, 'py'))
+        import outfit_code as O
+        try:
+            code = str(json.loads(self._body(256) or b'{}').get('code') or '').strip()
+        except (ValueError, AttributeError):
+            return self._json({'error': '잘못된 요청'}, 400)
+        if code and not O.CODE.fullmatch(code):
+            return self._json({'error': 'code는 영문 소문자로 시작, 영문 소문자 · 숫자 · _ (예: school_uniform)'}, 400)
+        items, base = outfit_list(d), dict(outfits_file(d).get('base') or {})
+        if code and code in [o.get('code') for o in items if o['id'] != oid] + ([base.get('code')] if oid != 'base' else []):
+            return self._json({'error': f'이미 다른 의상의 code입니다: {code}'}, 409)
+        if oid == 'base':
+            base['code'] = code
+            if not code:
+                base.pop('image', None)
+        else:
+            o = next((x for x in items if x['id'] == oid), None)
+            if o is None:
+                return self._json({'error': '의상이 없습니다'}, 404)
+            o['code'] = code
+            if not code:
+                o.pop('image', None)
+        save_outfits(d, items, base if base else {})
+        O.relabel(str(Path(ROOT) / 'bundles' / d.name / 'model.json'), str(d))
+        out = {'outfits': outfit_list(d), 'base': outfits_file(d).get('base') or {}, 'sent': None}
+        C = capsule()
+        if capsule_target(d).get('mateId') and C.info()['backend']['ready']:
+            try:
+                out['sent'] = capsule_outfits(C, d)
+            except Exception as err:  # noqa: BLE001 - saved here, shown on the dashboard
+                out['error'] = f'저장했지만 캡슐에 보내지 못했습니다: {err}'
+        return self._json(out)
 
     def _outfit_post(self, d, oid, action):
         """Outfits of a job (py/outfit.py): add one (the body is the picture of the top, X-Name its name), delete

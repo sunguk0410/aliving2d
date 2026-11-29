@@ -421,7 +421,7 @@
   }
 
   function inspModel(j) {
-    const k = JSON.stringify([j.id, j.state, j.options, showSteps, j.outfits, stepsOf(j).map(x => [j.steps[x].status, j.steps[x].percent, j.steps[x].progress, j.steps[x].error]), running(j) ? Math.floor(Date.now() / 3000) : 0]);
+    const k = JSON.stringify([j.id, j.state, j.options, showSteps, j.outfits, j.outfitBase, stepsOf(j).map(x => [j.steps[x].status, j.steps[x].percent, j.steps[x].progress, j.steps[x].error]), running(j) ? Math.floor(Date.now() / 3000) : 0]);
     if (memo.insp === k) return;
     memo.insp = k;
     if (showSteps === 'outfits') return inspOutfits(j);
@@ -461,7 +461,7 @@
     items.forEach((o, i) => {
       const li = el('li', 'rw'), ti = el('div', 'ti'), img = el('img'), info = el('div'), act = el('div');
       img.src = `../work/${j.id}/${o.picture || o.file}?v=${o.status}`; img.alt = ''; ti.append(img);
-      info.append(el('div', 'nm', o.name), el('div', 'k', (ST_KO[o.status] || o.status) + ' · ' + o.id));
+      info.append(el('div', 'nm', o.name), el('div', 'k', (ST_KO[o.status] || o.status) + ' · ' + o.id), codeInput(j, o.id, o.code));
       if (o.error) { const e = el('div', 'k', o.error); e.style.color = 'var(--bad)'; e.style.whiteSpace = 'normal'; info.append(e); }
       li.onclick = () => {
         const pics = items.flatMap(x => [{ src: `../work/${j.id}/${x.file}`, name: x.name, sub: '넣은 옷 그림', id: x.id }]
@@ -482,7 +482,13 @@
       const name = prompt('의상 이름', f.name.replace(/\.[^.]+$/, '')); if (name === null) return;
       outfitPost(j, '', f, null, name);
     };
-    const sec = el('div', 'sec'); sec.append(list, add, inp);
+    // the picture's own clothes: a code too when an episode wears them
+    const baseRow = el('div', 'rw'); baseRow.style.padding = '8px 18px';
+    const bi = el('div'); bi.append(el('div', 'nm', '기본 옷 (원화)'), codeInput(j, 'base', j.outfitBase?.code));
+    baseRow.append(bi);
+    const sec = el('div', 'sec');
+    sec.append(el('p', 'meta', '캡슐 의상 code: 에피소드가 이 code로 의상을 고릅니다 (영문 소문자, 예: school_uniform). code가 있는 의상만 메이트 의상으로 등록되고, 등록은 목록을 통째로 바꿉니다. 모델의 의상 이름도 code가 되어 다음 올리기부터 앱에 반영됩니다.'),
+      baseRow, list, add, inp);
     if (running(j)) sec.append(el('p', 'meta', '만드는 중에 넣은 의상은 이번 작업의 의상 단계에서 같이 만듭니다.'));
     $('inspBody').replaceChildren(sec);
   }
@@ -672,8 +678,10 @@
       const reg = el('p', 'k');
       reg.textContent = (u.modelId ? `모델 #${u.modelId}` : u.registerError ? `등록 실패: ${u.registerError}` : '백엔드 등록 안 됨')
         + (u.mateId ? ` · 메이트 ${u.mateName || ''} #${u.mateId}에 붙음` : u.attachError ? ` · 붙이기 실패: ${u.attachError}` : '')
-        + (u.imagesError ? ` · 이미지 자동 등록 실패: ${u.imagesError}` : '');
-      if ((u.registerError && !u.modelId) || u.attachError || u.imagesError) reg.style.color = 'var(--bad)';
+        + (u.imagesError ? ` · 이미지 자동 등록 실패: ${u.imagesError}` : '')
+        + (u.outfitCodes?.length ? ` · 의상 ${u.outfitCodes.join(', ')}` : '')
+        + (u.outfitsError ? ` · 의상 등록 실패: ${u.outfitsError}` : '');
+      if ((u.registerError && !u.modelId) || u.attachError || u.imagesError || u.outfitsError) reg.style.color = 'var(--bad)';
       it.append(reg);
       const det = el('details'), sm = el('summary', 'k', '등록 SQL (기록)'); det.append(sm);
       const ta = el('textarea'); ta.readOnly = true; ta.value = u.sql || ''; ta.rows = 6; det.append(ta);
@@ -751,6 +759,24 @@
       box.append(clr);
     }
     return box;
+  }
+
+  // the capsule outfit code (Backend_lab ADR 0041): saved on Enter / leaving the field
+  function codeInput(j, id, cur) {
+    const inp = el('input'); Object.assign(inp, { type: 'text', value: cur || '', placeholder: 'code (예: school_uniform)', spellcheck: false });
+    inp.title = '캡슐 의상 code - 에피소드가 이 이름으로 의상을 고름. 비우면 등록하지 않음';
+    inp.style.cssText = 'margin-top:4px;width:100%;font:12px ui-monospace,monospace;padding:3px 6px;background:var(--raise);color:inherit;border:1px solid var(--line,#333);border-radius:4px';
+    inp.onclick = e => e.stopPropagation();
+    inp.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') inp.blur(); };
+    inp.onchange = async () => {
+      const code = inp.value.trim();
+      const r = await fetch(`/api/v2/jobs/${j.id}/outfits/${id}/code`, { method: 'POST', body: JSON.stringify({ code }) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) { toast(d.error || 'code를 저장하지 못했습니다'); inp.value = cur || ''; return; }
+      j.outfits = d.outfits; j.outfitBase = d.base; memo.insp = null;
+      toast(d.error || (d.sent ? `캡슐 메이트 의상 등록: ${d.sent.join(', ') || '없음'}` : code ? `code ${code} 저장 - 메이트가 정해지면 올릴 때 등록합니다` : 'code를 지웠습니다'));
+    };
+    return inp;
   }
 
   async function outfitPost(j, path, file, ask, name) {

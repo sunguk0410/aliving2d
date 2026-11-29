@@ -50,6 +50,9 @@ def listing(job_dir):
     return [o for o in got.get('list', []) if isinstance(o, dict) and ID.fullmatch(str(o.get('id', '')))]
 
 
+from outfit_code import CODE, base_code, labels, relabel  # noqa: E402,F401  (the capsule outfit code)
+
+
 def folder(job_dir, oid):
     return os.path.join(job_dir, 'outfits', oid)
 

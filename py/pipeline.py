@@ -401,17 +401,19 @@ def step_rig(job):
     if not ear_cover(job)['cover']:                 # the picture's own hair over the ears
         have = lambda n, have=have: None if n in ('ears.png', 'ears.psd') else have(n)
     import outfit as O
-    outfits = []
+    outfits, lab = [], O.labels(job.dir)            # an outfit's label = its capsule code (ADR 0041) or its name
     for o in O.listing(job.dir):
         d = O.folder(job.dir, o['id'])
         if O.state(job.dir, o['id']).get('status') == 'done' and os.path.exists(os.path.join(d, 'outfit.psd')):
-            outfits.append(dict(name=o['id'], label=o.get('name') or o['id'], psd=os.path.join(d, 'outfit.psd'),
+            outfits.append(dict(name=o['id'], label=lab[o['id']], psd=os.path.join(d, 'outfit.psd'),
                                 png=os.path.join(d, 'outfit.png')))
     m, info = compose(job.f('body.psd'), job.f('base_2x.png'), job.f('head.psd'), box, job.f('head.png'), out,
                       have('mouth.png'), have('smile.png'), ears=opts.get('ears', True), ears_covered=have('ears.png'),
                       ears_split=have('ears.psd'),
                       extras=opts.get('extras') or [], outfits=outfits,
                       own_expressions=have('expressions.json'))   # this character's expressions over the shared ones
+    if outfits:                                      # the picture's own clothes labelled by their code too
+        O.relabel(os.path.join(out, 'model.json'), job.dir)
     json.dump({'bundle': f'bundles/{job.id}/model.json', 'parts': len(m['parts'])},
               open(job.f('bundle.json'), 'w'))
     try:                                            # layer previews for the dashboards (layer_preview.py)

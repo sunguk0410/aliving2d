@@ -302,6 +302,44 @@ def set_model(mate_id, model_id):
     return _api('PUT', f'/internal/content/mates/{int(mate_id)}/model', {'modelId': model_id})
 
 
+# ---------------------------------------------------------------- the mate's outfits (Backend_lab ADR 0041 · #265)
+# An episode names its outfit by code; the outfit's picture shows in the episode list (api.md 50). The outfits of an
+# Aliving2D model are in the model itself (setOutfit), so they are registered without a model of their own
+OUTFIT_SIZE = (800, 1200)
+
+
+def outfit_image(png_path):
+    """The outfit's picture as WebP (the dressed base picture) and its source hash (same hash, same picture)."""
+    import hashlib
+    import io
+    from PIL import Image
+    with open(png_path, 'rb') as f:
+        raw = f.read()
+    im = Image.open(io.BytesIO(raw))
+    im = im.convert('RGBA' if 'A' in im.getbands() else 'RGB')
+    im.thumbnail(OUTFIT_SIZE, Image.LANCZOS)
+    out = io.BytesIO()
+    im.save(out, 'WEBP', quality=88, method=6)
+    return out.getvalue(), hashlib.sha1(raw).hexdigest()[:16]
+
+
+def upload_outfit_image(data, name, code):
+    """<name>/media/outfit-<code>-<time>.webp (a new name every time: cached for a year by URL). {path, url}."""
+    if not NAME.fullmatch(name or ''):
+        raise ValueError('폴더 이름은 영문 소문자·숫자·_·- (예: malfoy)')
+    bucket = _conf().get('bucket', BUCKET)
+    path = f'{name}/media/outfit-{code}-{time.strftime("%Y%m%d-%H%M%S")}.webp'
+    _req('POST', f'/storage/v1/object/{bucket}/{path}', data, 'image/webp',
+         {'x-upsert': 'false', 'cache-control': CACHE})
+    return {'path': path, 'url': cdn_base(_conf()['url'], bucket) + '/' + path}
+
+
+def set_outfits(mate_id, outfits):
+    """PUT /internal/content/mates/{id}/outfits: the mate's outfits [{code, name, imagePath, modelId}] as a whole -
+    the backend deletes the ones not sent (ADR 0041)."""
+    return _api('PUT', f'/internal/content/mates/{int(mate_id)}/outfits', {'outfits': list(outfits)})
+
+
 # ---------------------------------------------------------------- the mate's pictures and voice sample
 # Backend_lab #222: PATCH /internal/content/mates/{id}/images. A file goes to <name>/media/<kind>-<time>.<ext>: a new
 # name every time (cached for a year by URL, never overwritten). The backend accepts png / jpg / webp and mp3.
