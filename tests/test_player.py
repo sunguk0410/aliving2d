@@ -47,6 +47,39 @@ class PlayerTests(unittest.TestCase):
                 if 'motion' in c:
                     self.assertIn(c['motion'], ('idle', 'talk'), trig)
 
+    def test_lip_sync(self):
+        """mouth(): opens at least that far over the expression's mouth, lets go 150 ms after the last call; the
+        loudness → mouth mapping keeps silence closed."""
+        script = r"""
+global.window = global; global.requestAnimationFrame = () => 0; global.cancelAnimationFrame = () => {};
+let clock = 1000; global.performance = { now: () => clock };
+require(process.argv[1]);
+const P = CapsuleV2Player;
+const model = { json: { params: [{ id: 'mouthOpen', default: 0 }, { id: 'mouthWide', default: 0 }] },
+  params: { mouthOpen: 0.3, mouthWide: 0 },
+  set(id, v) { this.params[id] = v; }, step() {}, draw() {} };
+const p = new P.Player(model, { blink: false, breath: false, idle: false, autoLook: false });
+const out = {};
+p.mouth(0.8); p.frame(clock); out.open = model.params.mouthOpen;
+p.mouth(0.1); clock += 16; p.frame(clock); out.under = model.params.mouthOpen;   // under the expression's 0.3
+out.round = model.params.mouthWide;
+for (let i = 0; i < 60; i++) { clock += 16; p.frame(clock); }   // let go: open back to the expression, width to 0
+out.released = model.params.mouthOpen; out.wide = model.params.mouthWide;
+out.silent = P.mouthLevel(new Float32Array(64).fill(0.01));
+out.loud = P.mouthLevel(new Float32Array(64).fill(0.5));
+console.log(JSON.stringify(out));
+"""
+        r = subprocess.run([NODE, '-e', script, str(ROOT / 'engine/player.js')],
+                           capture_output=True, text=True, encoding='utf-8', check=True)
+        out = json.loads(r.stdout)
+        self.assertAlmostEqual(out['open'], 0.8)
+        self.assertAlmostEqual(out['under'], 0.3)
+        self.assertLess(out['round'], 0)                    # rounding toward 'o' while talking
+        self.assertAlmostEqual(out['released'], 0.3)
+        self.assertAlmostEqual(out['wide'], 0, places=3)
+        self.assertEqual(out['silent'], 0)
+        self.assertEqual(out['loud'], 1)
+
 
 if __name__ == '__main__':
     unittest.main()
