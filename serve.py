@@ -322,7 +322,13 @@ class Handler(SimpleHTTPRequestHandler):
         m = re.fullmatch(r'/api/v2/jobs/([A-Za-z0-9_-]{1,40})/capsule', urlsplit(self.path).path)
         if m and JOB_ID.fullmatch(m.group(1)):       # what this job has uploaded so far
             return self._json({'uploads': capsule_history(WORK / m.group(1)), 'capsule': capsule().info(),
-                               'target': capsule_target(WORK / m.group(1))})
+                               'target': capsule_target(WORK / m.group(1)),
+                               'elevenlabs': capsule().eleven_key_info()})
+        if urlsplit(self.path).path == '/api/v2/elevenlabs/voices':   # the account's voices for the voice box
+            try:
+                return self._json({'voices': capsule().eleven_voices()})
+            except RuntimeError as err:
+                return self._json({'error': str(err)}, 400)
         m = re.fullmatch(r'/api/v2/jobs/([A-Za-z0-9_-]{1,40})/export', urlsplit(self.path).path)
         if m:                                       # the capsule zip (py/export_capsule.py)
             return self._export(m.group(1))
@@ -572,6 +578,11 @@ class Handler(SimpleHTTPRequestHandler):
         m = re.fullmatch(r'/api/v2/jobs/([A-Za-z0-9_-]{1,40})/capsule/mate', path)
         if m and JOB_ID.fullmatch(m.group(1)):
             return self._capsule_mate(WORK / m.group(1))
+        if path == '/api/v2/elevenlabs/key':          # the voice box's ElevenLabs key (.local/elevenlabs.json)
+            try:
+                return self._json(capsule().save_eleven_key(json.loads(self._body(4096) or b'{}').get('key', '')))
+            except (ValueError, AttributeError) as err:
+                return self._json({'error': str(err)}, 400)
         m = re.fullmatch(r'/api/v2/jobs/([A-Za-z0-9_-]{1,40})/capsule/voice(/preview|/clear)?', path)
         if m and JOB_ID.fullmatch(m.group(1)):
             return self._capsule_voice(WORK / m.group(1), (m.group(2) or '/set')[1:])
@@ -766,7 +777,8 @@ class Handler(SimpleHTTPRequestHandler):
         return self._json({'media': media})
 
     def _capsule_voice(self, d, action):
-        """The job's mate's voice (Backend_lab ADR 0036). preview: the sample line in that voice (OpenAI), kept as
+        """The job's mate's voice (Backend_lab ADR 0036 · 0046). preview: the sample line in that voice (OpenAI or
+        ElevenLabs by the model), kept as
         work/<job>/capsule/voice-preview.mp3 with its values. set: that very preview - only if the values are still
         the same - goes to the bucket's <folder>/media/ and is registered with its voice in one call (all or
         nothing). clear: the backend forgets the voice and sample (its defaults speak). Kept in capsule_target 'voice'."""
@@ -825,7 +837,8 @@ class Handler(SimpleHTTPRequestHandler):
             except Exception as err:  # noqa: BLE001 - not registered: the file is undone too
                 C.remove([u['path']])
                 return self._json({'error': f'백엔드 등록 실패 - 올린 파일도 지웠습니다: {err}'}, 400)
-            t['voice'] = dict(p, path=u['path'], url=u['url'], at=_time.time())
+            t['voice'] = dict(p, path=u['path'], url=u['url'], at=_time.time(),
+                              voiceName=' '.join(str(got.get('voiceName') or '').split())[:80])
         (d / 'capsule_target.json').write_text(json.dumps(t, ensure_ascii=False), encoding='utf-8')
         return self._json({'voice': t.get('voice')})
 

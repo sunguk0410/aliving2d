@@ -665,7 +665,7 @@
         }
         media.append(row);
       }
-      media.append(voiceBox(j, target));
+      media.append(voiceBox(j, target, d && d.elevenlabs));
     }
     // what was uploaded
     const hist = el('div', 'sec');
@@ -691,46 +691,119 @@
     box.replaceWith(conn, be, up, media, hist);
   }
 
-  // the mate's voice (Backend_lab ADR 0036): the app speaks with these values, and the sample is made with them here
+  // the mate's voice (Backend_lab ADR 0036 · 0045 · 0046): the app speaks with these values, and the sample is made
+  // with them here. The model picks the provider (eleven_* = ElevenLabs, voice = its voice ID; else OpenAI).
   const VOICES = ['alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'nova', 'onyx', 'sage', 'shimmer', 'verse', 'marin', 'cedar'];
   const TTS_MODELS = ['gpt-4o-mini-tts', 'tts-1', 'tts-1-hd'];
-  function voiceBox(j, target) {
+  const ELEVEN_MODELS = ['eleven_v4_turbo', 'eleven_v3', 'eleven_multilingual_v2', 'eleven_flash_v2_5'];
+  let elevenVoices = null;   // the account's voices, asked once per page
+  function voiceBox(j, target, eleven) {
     const box = el('div', 'up'), cur = target.voice || {};
+    eleven = eleven || {};
+    const isEleven = (m) => String(m || '').startsWith('eleven_');
     box.append(el('div', 'nm', '목소리'),
-      el('p', 'hint', "앱의 대화 음성과 메이트 상세 '목소리 듣기'가 이 값으로 나옵니다. 들어 보고 정하면 그 샘플이 그대로 올라갑니다 (OpenAI 키 사용, 한 번에 몇 원)."));
+      el('p', 'hint', "앱의 대화 음성과 메이트 상세 '목소리 듣기'가 이 값으로 나옵니다. 들어 보고 정하면 그 샘플이 그대로 올라갑니다. 공급자는 모델로 정해집니다 (eleven_… = ElevenLabs, 백엔드에 그 공급자 키가 없으면 기본 목소리)."));
     if (cur.voice) {
-      box.append(el('p', 'k', `지금: ${cur.voice} · ${cur.model}${cur.instructions ? ' · ' + cur.instructions : ''}`));
+      const vn = isEleven(cur.model) ? (cur.voiceName || cur.voice) : cur.voice;
+      box.append(el('p', 'k', `지금: ${isEleven(cur.model) ? 'ElevenLabs' : 'OpenAI'} · ${vn} · ${cur.model}${cur.instructions ? ' · ' + cur.instructions : ''}`));
       const a = el('audio'); a.controls = true; a.src = cur.url; a.style.width = '100%'; box.append(a);
     } else box.append(el('p', 'k', '아직 안 정함 (백엔드 기본 목소리로 말함)'));
+    // opts: 'value' or [value, label]
+    const fill = (s, opts, val) => {
+      s.replaceChildren();
+      for (const o of opts) {
+        const [v, t] = typeof o === 'string' ? [o, o] : o;
+        const op = el('option', null, t); op.value = v; s.append(op);
+      }
+      if (val != null && [...s.options].some(o => o.value === val)) s.value = val;
+    };
     const sel = (label, opts, val) => {
       const w = el('label', 'fld'); w.append(el('span', null, label));
-      const s = el('select');
-      for (const o of opts) { const op = el('option', null, o); op.value = o; s.append(op); }
-      s.value = val; w.append(s); return [w, s];
+      const s = el('select'); fill(s, opts, val); w.append(s); return [w, s];
     };
-    const [w1, voice] = sel('목소리', VOICES, cur.voice || 'coral');
-    const [w2, model] = sel('모델', TTS_MODELS, cur.model || TTS_MODELS[0]);
+    const [w0, prov] = sel('공급자', [['openai', 'OpenAI'], ['elevenlabs', 'ElevenLabs']], isEleven(cur.model) ? 'elevenlabs' : 'openai');
+    const [w1, voice] = sel('목소리', [], null);
+    const [w2, model] = sel('모델', [], null);
+    // ElevenLabs: a voice ID typed in when it is not in the account's list
+    const vid = el('input'); Object.assign(vid, { type: 'text', placeholder: '목소리 ID 직접 입력 (목록에 없을 때)', autocomplete: 'off', spellcheck: false });
+    vid.style.cssText = 'display:block;width:100%;margin-top:4px';
+    w1.append(vid);
+    const kRow = el('div');
     const w3 = el('label', 'fld'); w3.append(el('span', null, '말투 지시 (gpt-4o-mini-tts만, 예: 차분하고 다정하게 말한다)'));
     const ins = el('textarea'); ins.rows = 2; ins.value = cur.instructions || ''; ins.style.cssText = 'display:block;width:100%;margin-top:4px';
     w3.append(ins);
     const w4 = el('label', 'fld'); w4.append(el('span', null, '샘플 대사'));
+    const tagHint = el('p', 'hint', 'v3 · v4 모델은 [whispers] [laughs] 같은 태그를 읽습니다 (앱에서는 메이트 답의 목소리 줄로 서버가 붙임). 다른 모델은 태그를 소리 내어 읽습니다.');
     // the default line: 이야 after a final consonant (채린이야), 야 after a vowel (하루야)
     const nm = (target.mateName || '').trim(), last = nm.charCodeAt(nm.length - 1);
     const batchim = last >= 0xAC00 && last <= 0xD7A3 && (last - 0xAC00) % 28 !== 0;
     const txt = el('input'); txt.type = 'text';
     txt.value = cur.text || (nm ? `안녕, 나 ${nm}${batchim ? '이야' : '야'}. 만나서 반가워.` : '안녕, 만나서 반가워.');
-    w4.append(txt);
-    const sync = () => { w3.style.display = model.value.startsWith('tts-1') ? 'none' : ''; };
-    model.onchange = () => { sync(); heard = null; setBtn.disabled = true; }; sync();
-    const vals = () => ({ voice: voice.value, model: model.value, instructions: model.value.startsWith('tts-1') ? '' : ins.value, text: txt.value });
+    w4.append(txt, tagHint);
     let heard = null;
     const player = el('audio'); player.controls = true; player.style.cssText = 'width:100%;display:none';
     const tryBtn = el('button', 'btn', '들어 보기 ▶'), setBtn = el('button', 'btn primary', '이 목소리로 정하기');
     setBtn.disabled = true;
-    for (const x of [voice, ins, txt]) x.oninput = x.onchange = () => { heard = null; setBtn.disabled = true; };
+    const stale = () => { heard = null; setBtn.disabled = true; };
+    const sync = async () => {
+      const e = prov.value === 'elevenlabs';
+      w3.style.display = !e && !model.value.startsWith('tts-1') ? '' : 'none';
+      tagHint.style.display = e ? '' : 'none';
+      vid.style.display = e ? 'block' : 'none';
+      if (!e) return;
+      if (!eleven.ready) { fill(voice, [['', '키를 먼저 넣어 주세요']], ''); return; }
+      if (!elevenVoices) {
+        fill(voice, [['', '목록 불러오는 중…']], '');
+        const r = await fetch('/api/v2/elevenlabs/voices'); const x = await r.json().catch(() => ({}));
+        if (!r.ok) {
+          fill(voice, [['', '목록을 못 불러옴 - ID를 직접 넣어 주세요']], ''); toast(x.error || 'ElevenLabs 목록을 못 불러왔습니다');
+          if (!vid.value && isEleven(cur.model)) vid.value = cur.voice || '';
+          return;
+        }
+        elevenVoices = x.voices || [];
+      }
+      if (prov.value !== 'elevenlabs') return;
+      const want = vid.value.trim() || (isEleven(cur.model) ? cur.voice : '');
+      fill(voice, [['', '— 고르기 —'], ...elevenVoices.map(v => [v.id, v.labels ? `${v.name} (${v.labels})` : v.name])], want || '');
+      vid.value = want && voice.value !== want ? want : '';
+    };
+    const keyRow = () => {
+      kRow.replaceChildren();
+      if (prov.value !== 'elevenlabs') return;
+      const w = el('label', 'fld'); w.append(el('span', null, 'ElevenLabs API 키 (이 PC에만, .local/elevenlabs.json)'));
+      const k = el('input'); Object.assign(k, { type: 'password', autocomplete: 'off', spellcheck: false, placeholder: eleven.ready ? `지금: ${eleven.hint} (바꿀 때만)` : 'sk_...' });
+      k.style.cssText = 'display:block;width:100%;margin-top:4px';
+      const sv = el('button', 'btn', eleven.ready ? '키 바꾸기' : '키 저장');
+      sv.onclick = async () => {
+        const r = await fetch('/api/v2/elevenlabs/key', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: k.value }) });
+        const x = await r.json().catch(() => ({}));
+        if (!r.ok) { toast(x.error || '저장하지 못했습니다'); return; }
+        eleven = x; elevenVoices = null; toast(x.ready ? `ElevenLabs 키 저장 (${x.hint})` : 'ElevenLabs 키 지움'); keyRow(); sync();
+      };
+      w.append(k); kRow.append(w, sv);
+    };
+    const setProvider = () => {
+      const e = prov.value === 'elevenlabs';
+      fill(model, e ? ELEVEN_MODELS : TTS_MODELS, isEleven(cur.model) === e ? cur.model : null);
+      if (!e) fill(voice, VOICES, !isEleven(cur.model) && cur.voice ? cur.voice : 'coral');
+      keyRow(); sync(); stale();
+    };
+    prov.onchange = setProvider;
+    model.onchange = () => { sync(); stale(); };
+    for (const x of [voice, vid, ins, txt]) x.oninput = x.onchange = stale;
+    const vals = () => {
+      const e = prov.value === 'elevenlabs';
+      return { voice: e ? (vid.value.trim() || voice.value) : voice.value, model: model.value,
+        instructions: e || model.value.startsWith('tts-1') ? '' : ins.value, text: txt.value };
+    };
+    const voiceName = (id) => {
+      const f = prov.value === 'elevenlabs' && (elevenVoices || []).find(v => v.id === id);
+      return f ? f.name : '';
+    };
     tryBtn.onclick = async () => {
-      tryBtn.disabled = true; tryBtn.textContent = '만드는 중…';
       const v = vals();
+      if (!v.voice) { toast('목소리를 골라 주세요'); return; }
+      tryBtn.disabled = true; tryBtn.textContent = '만드는 중…';
       const r = await fetch(`/api/v2/jobs/${j.id}/capsule/voice/preview`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(v) });
       tryBtn.disabled = false; tryBtn.textContent = '들어 보기 ▶';
       if (!r.ok) { const x = await r.json().catch(() => ({})); toast(x.error || '만들지 못했습니다'); return; }
@@ -739,14 +812,16 @@
     };
     setBtn.onclick = async () => {
       if (!heard) return;
-      if (!confirm(`메이트 '${target.mateName || target.mateId}'의 목소리를 ${heard.voice}(으)로 정할까요? (앱 대화 음성 · 목소리 듣기에 바로 반영)`)) return;
+      const name = voiceName(heard.voice), shown = name || heard.voice;
+      if (!confirm(`메이트 '${target.mateName || target.mateId}'의 목소리를 ${shown} · ${heard.model}(으)로 정할까요? (앱 대화 음성 · 목소리 듣기에 바로 반영)`)) return;
       setBtn.disabled = true;
-      const r = await fetch(`/api/v2/jobs/${j.id}/capsule/voice`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(heard) });
+      const r = await fetch(`/api/v2/jobs/${j.id}/capsule/voice`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({}, heard, { voiceName: name })) });
       const x = await r.json().catch(() => ({}));
       if (!r.ok) { setBtn.disabled = false; toast(x.error || '정하지 못했습니다'); return; }
-      toast(`목소리 ${heard.voice}(으)로 정함`); memo.insp = null; inspCapsule(j);
+      toast(`목소리 ${shown}(으)로 정함`); memo.insp = null; inspCapsule(j);
     };
-    box.append(w1, w2, w3, w4, tryBtn, setBtn, player);
+    setProvider();
+    box.append(w0, kRow, w1, w2, w3, w4, tryBtn, setBtn, player);
     if (cur.voice) {
       const clr = el('button', 'btn', '목소리 지우기');
       clr.onclick = async () => {

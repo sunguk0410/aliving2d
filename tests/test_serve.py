@@ -233,6 +233,46 @@ class ServeTests(unittest.TestCase):
             api.assert_called_with('PUT', '/internal/content/mates/7/voice',
                                    {'voice': None, 'model': None, 'instructions': None, 'samplePath': None})
             self.assertIsNone(json.loads(data)['voice'])
+            # ElevenLabs (ADR 0045 · 0046): the model picks it, voice = a voice ID, no instructions
+            api.reset_mock()
+            e = {'voice': 'AbC123xyz_-Q', 'model': 'eleven_v4_turbo', 'instructions': '무시됨', 'text': '[whispers] 쉿.',
+                 'voiceName': '  한국   여성 '}
+            code, data, _ = self.request('POST', base + '/preview', json.dumps(e).encode(), origin)
+            self.assertEqual(code, 200, data)
+            self.assertEqual(speak.call_args.args[0],
+                             {'voice': 'AbC123xyz_-Q', 'model': 'eleven_v4_turbo', 'instructions': '', 'text': '[whispers] 쉿.'})
+            code, data, _ = self.request('POST', base, json.dumps(e).encode(), origin)
+            self.assertEqual(code, 200, data)
+            got = json.loads(data)['voice']
+            self.assertEqual(got['voiceName'], '한국 여성')
+            api.assert_called_with('PUT', '/internal/content/mates/7/voice',
+                                   {'voice': 'AbC123xyz_-Q', 'model': 'eleven_v4_turbo', 'instructions': None,
+                                    'samplePath': got['path']})
+            for bad in (dict(e, voice='한글'), dict(e, model='eleven_unknown'), dict(e, voice='coral', model='eleven_x')):
+                self.assertEqual(self.request('POST', base + '/preview', json.dumps(bad).encode(), origin)[0], 400)
+
+    def test_eleven_speak(self):
+        """ElevenLabs request = the backend's ElevenLabsTtsClient (stream path aside): voice in the path, its settings."""
+        import io
+        from unittest import mock
+        import serve
+        C = serve.capsule()
+        sent = {}
+
+        def fake(req, timeout=0):
+            sent['url'], sent['body'], sent['key'] = req.full_url, json.loads(req.data), req.get_header('Xi-api-key')
+            return io.BytesIO(b'ID3')
+
+        with mock.patch.dict('os.environ', {'ELEVENLABS_API_KEY': 'sk_test'}), \
+                mock.patch.object(C.urllib.request, 'urlopen', side_effect=lambda r, timeout=0: mock.MagicMock(
+                    __enter__=lambda s: fake(r), __exit__=lambda *a: False)):
+            p = C.voice_params('VID1', 'eleven_v3', 'x', '안녕')
+            self.assertEqual(C.speak(p), b'ID3')
+        self.assertEqual(sent['url'], 'https://api.elevenlabs.io/v1/text-to-speech/VID1?output_format=mp3_44100_128')
+        self.assertEqual(sent['key'], 'sk_test')
+        self.assertEqual(sent['body']['model_id'], 'eleven_v3')
+        self.assertEqual(sent['body']['voice_settings']['similarity_boost'], 0.75)
+        self.assertNotIn('instructions', sent['body'])
 
     def test_job_extras_option(self):
         import tempfile

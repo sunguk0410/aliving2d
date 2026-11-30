@@ -438,14 +438,98 @@ TTS_MODELS = ('gpt-4o-mini-tts', 'tts-1', 'tts-1-hd')
 VOICES = ('alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'nova', 'onyx', 'sage', 'shimmer', 'verse', 'marin', 'cedar')
 
 
+# ElevenLabs (Backend_lab ADR 0045 · 0046, 2026-11-30): the mate's model picks the provider - eleven_* is ElevenLabs,
+# anything else OpenAI. voice = an ElevenLabs voice ID, no instructions. The request is the backend's
+# ElevenLabsTtsClient with its default settings, so the sample sounds like the app. Only v3 · v4 models read
+# [tags] (others say them aloud). The key: .local/elevenlabs.json on this PC only (or ELEVENLABS_API_KEY).
+ELEVEN_ENDPOINT = 'https://api.elevenlabs.io'
+ELEVEN_MODELS = ('eleven_v4_turbo', 'eleven_v3', 'eleven_multilingual_v2', 'eleven_flash_v2_5')
+ELEVEN_SETTINGS = {'stability': 0.5, 'similarity_boost': 0.75, 'style': 0.0, 'use_speaker_boost': True, 'speed': 1.0}
+ELEVEN_KEY = os.path.join(ROOT, '.local', 'elevenlabs.json')
+VOICE_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,39}')    # the backend's check (ContentAdminService.VOICE)
+
+
+def provider_of(model):
+    return 'elevenlabs' if str(model or '').startswith('eleven_') else 'openai'
+
+
+def eleven_key():
+    key = os.environ.get('ELEVENLABS_API_KEY', '').strip()
+    if not key:
+        try:
+            with open(ELEVEN_KEY, encoding='utf-8') as f:
+                key = str(json.load(f).get('key', '')).strip()
+        except (OSError, ValueError, AttributeError):
+            key = ''
+    return key
+
+
+def eleven_key_info():
+    key = eleven_key()
+    return {'ready': bool(key), 'hint': ('…' + key[-4:]) if key else ''}
+
+
+def save_eleven_key(key):
+    key = str(key or '').strip()
+    if not key:
+        try:
+            os.remove(ELEVEN_KEY)
+        except OSError:
+            pass
+        return eleven_key_info()
+    if len(key) > 200 or not re.fullmatch(r'[A-Za-z0-9_-]+', key):
+        raise ValueError('ElevenLabs API 키 형식이 아닙니다')
+    os.makedirs(os.path.dirname(ELEVEN_KEY), exist_ok=True)
+    with open(ELEVEN_KEY, 'w', encoding='utf-8') as f:
+        json.dump({'key': key}, f)
+    return eleven_key_info()
+
+
+def _eleven(method, path, body=None, timeout=60):
+    key = eleven_key()
+    if not key:
+        raise RuntimeError('ElevenLabs 키를 먼저 넣어 주세요')
+    r = urllib.request.Request(ELEVEN_ENDPOINT + path, method=method,
+                               data=json.dumps(body).encode() if body is not None else None,
+                               headers={'xi-api-key': key, 'Content-Type': 'application/json'})
+    try:
+        with urllib.request.urlopen(r, timeout=timeout) as resp:
+            return resp.read()
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f'ElevenLabs {e.code}: {e.read().decode("utf-8", "replace")[:300]}') from None
+    except urllib.error.URLError as e:
+        raise RuntimeError(f'ElevenLabs에 연결하지 못했습니다: {e.reason}') from None
+
+
+def eleven_voices():
+    """[{id, name, labels}] of the voices in the ElevenLabs account (my voices + the ones added from the library)."""
+    try:
+        got = json.loads(_eleven('GET', '/v1/voices'))
+    except RuntimeError as e:
+        if 'voices_read' in str(e):     # a key made with only text-to-speech: the list is not needed to speak
+            raise RuntimeError('이 키에는 목소리 목록 권한(voices_read)이 없습니다 - 목소리 ID를 직접 넣으면 들어 볼 수 있습니다 '
+                               '(목록도 보려면 ElevenLabs API 키 설정에서 Voices 읽기 권한을 켜 주세요)') from None
+        raise
+    return [{'id': v.get('voice_id'), 'name': v.get('name') or v.get('voice_id'),
+             'labels': ' · '.join(str(x) for x in (v.get('labels') or {}).values() if x)}
+            for v in got.get('voices') or [] if v.get('voice_id')]
+
+
 def voice_params(voice, model, instructions, text):
-    """Checked {voice, model, instructions, text}; instructions dropped for tts-1 models (they are not sent)."""
+    """Checked {voice, model, instructions, text}; instructions dropped for tts-1 and ElevenLabs (not sent)."""
     voice, model = str(voice or '').strip(), str(model or TTS_MODELS[0]).strip()
     instructions, text = ' '.join(str(instructions or '').split()), ' '.join(str(text or '').split())
-    if voice not in VOICES:
-        raise ValueError('목소리를 골라 주세요')
-    if model not in TTS_MODELS:
-        raise ValueError('모델은 ' + ' · '.join(TTS_MODELS))
+    if provider_of(model) == 'elevenlabs':
+        if model not in ELEVEN_MODELS:
+            raise ValueError('모델은 ' + ' · '.join(ELEVEN_MODELS))
+        if not VOICE_ID.fullmatch(voice):
+            raise ValueError('ElevenLabs 목소리를 골라 주세요 (목소리 ID)')
+        instructions = ''
+    else:
+        if voice not in VOICES:
+            raise ValueError('목소리를 골라 주세요')
+        if model not in TTS_MODELS:
+            raise ValueError('모델은 ' + ' · '.join(TTS_MODELS + ELEVEN_MODELS))
     if len(instructions) > 1000:
         raise ValueError('말투 지시는 1000자까지')
     if not text or len(text) > 300:
@@ -456,7 +540,10 @@ def voice_params(voice, model, instructions, text):
 
 
 def speak(p):
-    """mp3 bytes of p['text'] in that voice (OpenAI, the key of seethrough/redraw.py)."""
+    """mp3 bytes of p['text'] in that voice: ElevenLabs for eleven_* models, else OpenAI (seethrough/redraw.py key)."""
+    if provider_of(p['model']) == 'elevenlabs':
+        body = {'text': p['text'], 'model_id': p['model'], 'voice_settings': dict(ELEVEN_SETTINGS)}
+        return _eleven('POST', f"/v1/text-to-speech/{p['voice']}?output_format=mp3_44100_128", body)
     sys.path.insert(0, os.path.join(ROOT, 'seethrough'))
     import redraw
     try:
