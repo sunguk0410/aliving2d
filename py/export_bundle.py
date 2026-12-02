@@ -47,8 +47,11 @@ def part_spec(name, rgba, warp, keys, opacity=None, group=None, clip=None, mask_
                 mask_only=mask_only, xf=xf, bones=bones)
 
 
-def write(specs, canvas, out, params=PARAMS, physics=None, arms=None, extras=('presets',), outfits=None, own_expressions=None):
-    """physics: hair pendulums (hair_rig.py); their output parameters are added as hidden parameters.
+def write(specs, canvas, out, params=PARAMS, physics=None, arms=None, extras=('presets',), outfits=None, own_expressions=None,
+          tex_scale=1):
+    """tex_scale: parts on the model canvas that name the picture they were coloured from (spec 'src') get
+    textures this many times finer (hires.py); the rect stays in canvas units.
+    physics: hair pendulums (hair_rig.py); their output parameters are added as hidden parameters.
     Parameters no part, physics entry or arm uses are left out (no slider that does nothing).
     Expressions: the user's own (expressions.user.json, saved from the viewer) and, with 'presets' in extras,
     face_expr.EXPRESSIONS under them."""
@@ -62,6 +65,10 @@ def write(specs, canvas, out, params=PARAMS, physics=None, arms=None, extras=('p
     os.makedirs(os.path.join(out, 'parts'), exist_ok=True)
     H, W = canvas
     parts = []
+    own = None
+    if tex_scale > 1 and any(s.get('src') and not s.get('xf') for s in specs):
+        import hires
+        own = hires.owners(specs, canvas)
     for i, s in enumerate(specs):
         k, ox, oy = s.get('xf') or (1.0, 0.0, 0.0)
         H, W = s['rgba'].shape[:2]
@@ -71,7 +78,12 @@ def write(specs, canvas, out, params=PARAMS, physics=None, arms=None, extras=('p
             continue
         x0, y0 = max(0, xs.min() - 1), max(0, ys.min() - 1)
         x1, y1 = min(W, xs.max() + 2), min(H, ys.max() + 2)
-        tex = (np.clip(s['rgba'][y0:y1, x0:x1], 0, 1) * 255 + 0.5).astype(np.uint8)
+        t = 1
+        if own is not None and i in own:                  # a body part: its texture finer than the canvas (hires.py)
+            t = tex_scale
+            tex = (hires.texture(s['rgba'], own[i], s['src'], (x0, y0, x1, y1), t) * 255 + 0.5).astype(np.uint8)
+        else:
+            tex = (np.clip(s['rgba'][y0:y1, x0:x1], 0, 1) * 255 + 0.5).astype(np.uint8)
         fn = f'parts/{i:03d}_{s["name"].replace(" ", "_")}.png'
         Image.fromarray(tex, 'RGBA').save(os.path.join(out, fn), optimize=False, compress_level=6)
         w = s['warp']

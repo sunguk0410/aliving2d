@@ -91,10 +91,24 @@ def dress(base_png, cloth, out_png, size='1024x1536'):
     open(out_png, 'wb').write(gpt_image.edit(imgs, PROMPT, size, 1)[0])
 
 
-def align(base_png, drawn_png, out_png):
+def face_region(job_dir, base_png):
+    """Where the mismatch is measured, in the base picture's pixels (y0, y1, x0, x1): the head box (head_box.json,
+    made on base_2x.png) down to `FACE_DOWN` of it, above the chin. The collar and chest below change with every
+    top (a white shirt -> a black hoodie) and are not GPT redrawing the character. None without the box."""
+    from PIL import Image
+    try:
+        box = json.load(open(os.path.join(job_dir, 'head_box.json'), encoding='utf-8'))
+        s = Image.open(base_png).size[0] / Image.open(os.path.join(job_dir, 'base_2x.png')).size[0]
+    except (OSError, ValueError):
+        return None
+    x0, y0, n = box['x0'] * s, box['y0'] * s, box['size'] * s
+    return int(y0), int(y0 + n * FACE_DOWN), int(x0), int(x0 + n)
+
+
+def align(base_png, drawn_png, out_png, region=None):
     """The drawing lined up on the base picture (affine, measured on the head and the hair above the shoulders,
-    which the drawing keeps), at the base's size. Returns (warp 2x3 list, mismatch of the head after it: mean
-    absolute grey difference 0..1)."""
+    which the drawing keeps), at the base's size. Returns (warp 2x3 list, mismatch of the face after it: mean
+    absolute grey difference 0..1, over `region` (face_region) or the alignment box without one)."""
     import cv2
     from PIL import Image
     b = np.asarray(Image.open(base_png).convert('RGB')).astype(np.float32) / 255.0
@@ -112,11 +126,17 @@ def align(base_png, drawn_png, out_png):
     a = cv2.warpAffine(d, warp, (W, H), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REPLICATE)
     Image.fromarray((np.clip(a, 0, 1) * 255).astype(np.uint8)).save(out_png)
     m = keep > 0
+    if region:
+        m = np.zeros((H, W), bool)
+        y0, y1, x0, x1 = region
+        m[max(0, y0):min(H, y1), max(0, x0):min(W, x1)] = True
     miss = float(np.abs(g(a) - g(b))[m].mean() / 255.0)
     return np.round(warp, 4).tolist(), round(miss, 4)
 
 
-MAX_MISS = 0.12        # the head after lining up differs more than this: GPT moved or redrew the character
+FACE_DOWN = 0.8        # the face region: the top 80% of the head box (above the chin, no collar)
+MAX_MISS = 0.10        # the face after lining up differs more than this: GPT moved or redrew the character
+TRIES = 3              # GPT draws the outfit again up to this many times; the closest drawing is kept
 
 
 def drop_kept(q, base, tol=0.14, pad=3):
@@ -160,6 +180,8 @@ def parts(psd, png, size, skip, has_arms=False, grid=60, base=None):
     clear_fringe(rig, png)
     names = [n for n in SWAP if not (has_arms and n == 'handwear')]
     got = {p.name: p for p in rig.parts if p.name in names}
+    for q in got.values():
+        q.src = png                                     # coloured from this picture: its finer texture (hires.py)
     lower = [p for p in (base.parts if base is not None else ()) if p.name in ('bottomwear', 'legwear')]
     for q in got.values():
         for b in lower:

@@ -125,6 +125,135 @@ def capsule_history(d):
         return []
 
 
+class UploadError(Exception):
+    def __init__(self, msg, status=400):
+        super().__init__(msg)
+        self.status = status
+
+
+def capsule_upload_job(d, job_id, name, scale=1.0, mate=None):
+    """'캡슐에 올리기': the job's bundle to Supabase Storage <name>/v<n>/ + the SQL that registers it
+    (py/capsule_upload.py), registered in the backend and put on the job's mate with its pictures and outfits.
+    Kept in work/<job>/capsule/ (the SQL) and capsule.json (the list). UploadError when nothing went up."""
+    import time as _time
+    bundle = Path(ROOT) / 'bundles' / job_id
+    if not (bundle / 'model.json').is_file():
+        raise UploadError('모델이 아직 없습니다', 404)
+    try:                                              # a rig run rewrites the bundle: never upload half of it
+        st = json.loads((d / 'status.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        st = {}
+    if st.get('state') in ('running', 'starting') and pid_alive(st.get('pid')):
+        raise UploadError('모델을 만드는 중입니다. 끝난 뒤 올려 주세요', 409)
+    C = capsule()
+    try:
+        res = C.upload(str(bundle), name)
+    except (ValueError, RuntimeError, OSError) as err:
+        raise UploadError(str(err)) from err
+    if C.info()['backend']['ready']:                  # registered in the backend's database (ADR 0033)
+        try:
+            res['modelId'] = C.register(str(bundle), res['prefix'], scale=scale)['modelId']
+        except Exception as err:  # noqa: BLE001 - not registered: the upload is undone too (all or nothing)
+            left = C.remove(res['paths'])
+            msg = f'백엔드 등록 실패 - 올린 파일도 지웠습니다: {err}'
+            if left:
+                msg += f' (지우지 못한 파일 {len(left)}개: {res["prefix"]})'
+            raise UploadError(msg) from err
+    res.pop('paths', None)
+    if res.get('modelId') and (capsule_target(d) or mate):   # on the job's mate, by itself
+        try:
+            capsule_attach(C, d, res, mate)
+        except Exception as err:  # noqa: BLE001 - shown on the dashboard
+            res['attachError'] = f'{err}'
+        if res.get('mateId'):                        # its pictures from the base illustration (the model stays up)
+            try:
+                res['images'] = capsule_auto_images(C, d)
+            except Exception as err:  # noqa: BLE001 - shown on the dashboard
+                res['imagesError'] = f'{err}'
+            try:                                     # the outfits with a capsule code (ADR 0041)
+                res['outfitCodes'] = capsule_outfits(C, d, name)
+            except Exception as err:  # noqa: BLE001 - shown on the dashboard (the model stays up)
+                res['outfitsError'] = f'{err}'
+    sql = C.sql(str(bundle), res['prefix'], scale=scale, title=f'{name} v{res["version"]} (작업 {job_id})')
+    (d / 'capsule').mkdir(exist_ok=True)
+    fn = f'{name}-v{res["version"]}.sql'
+    (d / 'capsule' / fn).write_text(sql, encoding='utf-8')
+    res.update(sql=sql, sql_file=f'work/{job_id}/capsule/{fn}', at=_time.time())
+    hist = capsule_history(d)
+    hist.insert(0, res)
+    (d / 'capsule.json').write_text(json.dumps(hist, ensure_ascii=False, indent=1), encoding='utf-8')
+    return res
+
+
+OUTFITS_LOCK = __import__('threading').Lock()
+
+
+def outfits_auto_pending(d):
+    """Outfits put in with 「다 만들면 캡슐에 올리기」 (outfits.json 'auto': {ids, at}): None when nothing waits."""
+    a = outfits_file(d).get('auto')
+    return a if isinstance(a, dict) and a.get('ids') else None
+
+
+def outfits_auto_tick():
+    """Uploads a job's model to its mate by itself once the outfits put in to go up are all made (or failed) and
+    the model rigged with them: the same as '캡슐에 올리기' with the last upload's folder and scale. The result
+    (or why not) stays in outfits.json 'autoDone' for the dashboard."""
+    import time as _time
+    if not WORK.is_dir():
+        return
+    for d in WORK.iterdir():
+        try:
+            a = outfits_auto_pending(d)
+            if not a:
+                continue
+            st = json.loads((d / 'status.json').read_text(encoding='utf-8'))
+            if st.get('state') in ('running', 'starting') and pid_alive(st.get('pid')):
+                continue
+            items = {o['id']: o for o in outfit_list(d)}
+            ids = [i for i in a['ids'] if i in items]
+            if any(items[i]['status'] in ('waiting', 'running') for i in ids):
+                continue                                     # not made yet (or stopped: wait for 여기부터 다시)
+            try:
+                m = json.loads((Path(ROOT) / 'bundles' / d.name / 'model.json').read_text(encoding='utf-8'))
+                built = {o.get('name') for o in m.get('outfits') or []}
+            except (OSError, ValueError):
+                built = set()
+            if any(items[i]['status'] == 'done' and i not in built for i in ids):
+                continue                                     # not rigged with them yet
+            done = {'at': _time.time(), 'ids': ids}
+            hist, t = capsule_history(d), capsule_target(d)
+            made = [i for i in ids if items[i]['status'] == 'done']
+            if not made:
+                done['error'] = '만들어진 의상이 없어 올리지 않았습니다'
+            elif not t.get('mateId') or not hist:
+                done['error'] = '메이트가 없어 올리지 않았습니다 (먼저 캡슐에 한 번 올려 주세요)'
+            else:
+                try:
+                    res = capsule_upload_job(d, d.name, hist[0]['name'], float(hist[0].get('scale') or 1.0))
+                    done.update(version=res.get('version'), name=res.get('name'), outfitCodes=res.get('outfitCodes'),
+                                error=res.get('outfitsError') or res.get('attachError'))
+                except UploadError as err:
+                    if err.status == 409:
+                        continue
+                    done['error'] = str(err)
+            with OUTFITS_LOCK:
+                got = outfits_file(d)
+                if (got.get('auto') or {}).get('at') == a.get('at'):
+                    got.pop('auto', None)
+                got['autoDone'] = done
+                (d / 'outfits.json').write_text(json.dumps(got, ensure_ascii=False), encoding='utf-8')
+        except Exception:  # noqa: BLE001 - the next job, the next tick
+            import traceback
+            traceback.print_exc()
+
+
+def outfits_auto_loop():
+    import time as _time
+    while True:
+        _time.sleep(15)
+        outfits_auto_tick()
+
+
 def kill_job(pid):
     """Stop a pipeline this server started (v2_start) and everything it started."""
     if pid and pid_alive(pid):
@@ -157,7 +286,11 @@ def v2_jobs():
                 if j['options'].get('name'):         # renamed on a dashboard
                     j['name'] = j['options']['name']
                 j['outfits'] = outfit_list(d)
-                j['outfitBase'] = outfits_file(d).get('base') or {}
+                of = outfits_file(d)
+                j['outfitBase'] = of.get('base') or {}
+                j['outfitAuto'] = {'pending': (of.get('auto') or {}).get('ids') or [], 'done': of.get('autoDone')}
+                t = capsule_target(d)
+                j['capsuleMate'] = {'id': t['mateId'], 'name': t.get('mateName')} if t.get('mateId') and capsule_history(d) else None
                 out.append(j)
     out.sort(key=lambda j: j.get('created', 0), reverse=True)
     return out
@@ -198,8 +331,10 @@ def save_outfits(d, items, base=None):
     """list: [{id, name, file, code, image}] (code = the capsule outfit code, image = its picture in the bucket);
     base: the picture's own clothes {code, image} (kept as it is when not given)."""
     keep = [{k: o[k] for k in ('id', 'name', 'file', 'code', 'image') if k in o} for o in items]
-    got = {'list': keep}
-    b = outfits_file(d).get('base') if base is None else base
+    old = outfits_file(d)
+    got = {k: old[k] for k in ('auto', 'autoDone') if k in old}    # 「다 만들면 캡슐에 올리기」
+    got['list'] = keep
+    b = old.get('base') if base is None else base
     if b:
         got['base'] = b
     (d / 'outfits.json').write_text(json.dumps(got, ensure_ascii=False), encoding='utf-8')
@@ -531,6 +666,14 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json({'id': m.group(1)}, 202)
         if path == '/api/v2/expressions':
             return self._save_expression()
+        m = re.fullmatch(r'/api/v2/jobs/([A-Za-z0-9_-]{1,40})/outfits/auto', path)
+        if m and JOB_ID.fullmatch(m.group(1)):          # 「다 만들면 캡슐에 올리기」 cancelled
+            d = WORK / m.group(1)
+            with OUTFITS_LOCK:
+                got = outfits_file(d)
+                if got.pop('auto', None) is not None:
+                    (d / 'outfits.json').write_text(json.dumps(got, ensure_ascii=False), encoding='utf-8')
+            return self._json({'ok': True})
         m = re.fullmatch(r'/api/v2/jobs/([A-Za-z0-9_-]{1,40})/outfits/(o[0-9a-f]{4,12}|base)/code', path)
         if m and JOB_ID.fullmatch(m.group(1)):
             return self._outfit_code(WORK / m.group(1), m.group(2))
@@ -641,65 +784,20 @@ class Handler(SimpleHTTPRequestHandler):
         return self._json({'error': 'not found'}, 404)
 
     def _capsule_upload(self, d, job_id):
-        """'캡슐에 올리기': the job's bundle to Supabase Storage <name>/v<n>/ + the SQL that registers it
-        (py/capsule_upload.py). Kept in work/<job>/capsule/ (the SQL) and capsule.json (the list)."""
-        import time as _time
+        """'캡슐에 올리기' (capsule_upload_job)."""
         try:
             got = json.loads(self._body(4096) or b'{}')
         except ValueError:
             return self._json({'error': '잘못된 요청'}, 400)
-        bundle = Path(ROOT) / 'bundles' / job_id
-        if not (bundle / 'model.json').is_file():
-            return self._json({'error': '모델이 아직 없습니다'}, 404)
-        try:                                          # a rig run rewrites the bundle: never upload half of it
-            st = json.loads((d / 'status.json').read_text(encoding='utf-8'))
-        except (OSError, ValueError):
-            st = {}
-        if st.get('state') in ('running', 'starting') and pid_alive(st.get('pid')):
-            return self._json({'error': '모델을 만드는 중입니다. 끝난 뒤 올려 주세요'}, 409)
-        name = str(got.get('name') or '').strip().lower()
         try:
             scale = float(got.get('scale', 1.0))
         except (TypeError, ValueError):
             scale = 1.0
-        C = capsule()
         try:
-            res = C.upload(str(bundle), name)
-        except (ValueError, RuntimeError, OSError) as err:
-            return self._json({'error': str(err)}, 400)
-        if C.info()['backend']['ready']:              # registered in the backend's database (ADR 0033)
-            try:
-                res['modelId'] = C.register(str(bundle), res['prefix'], scale=scale)['modelId']
-            except Exception as err:  # noqa: BLE001 - not registered: the upload is undone too (all or nothing)
-                left = C.remove(res['paths'])
-                msg = f'백엔드 등록 실패 - 올린 파일도 지웠습니다: {err}'
-                if left:
-                    msg += f' (지우지 못한 파일 {len(left)}개: {res["prefix"]})'
-                return self._json({'error': msg}, 400)
-        res.pop('paths', None)
-        if res.get('modelId') and (capsule_target(d) or got.get('mate')):   # on the job's mate, by itself
-            try:
-                capsule_attach(C, d, res, got.get('mate'))
-            except Exception as err:  # noqa: BLE001 - shown on the dashboard
-                res['attachError'] = f'{err}'
-            if res.get('mateId'):                    # its pictures from the base illustration (the model stays up)
-                try:
-                    res['images'] = capsule_auto_images(C, d)
-                except Exception as err:  # noqa: BLE001 - shown on the dashboard
-                    res['imagesError'] = f'{err}'
-                try:                                 # the outfits with a capsule code (ADR 0041)
-                    res['outfitCodes'] = capsule_outfits(C, d, name)
-                except Exception as err:  # noqa: BLE001 - shown on the dashboard (the model stays up)
-                    res['outfitsError'] = f'{err}'
-        sql = C.sql(str(bundle), res['prefix'], scale=scale, title=f'{name} v{res["version"]} (작업 {job_id})')
-        (d / 'capsule').mkdir(exist_ok=True)
-        fn = f'{name}-v{res["version"]}.sql'
-        (d / 'capsule' / fn).write_text(sql, encoding='utf-8')
-        res.update(sql=sql, sql_file=f'work/{job_id}/capsule/{fn}', at=_time.time())
-        hist = capsule_history(d)
-        hist.insert(0, res)
-        (d / 'capsule.json').write_text(json.dumps(hist, ensure_ascii=False, indent=1), encoding='utf-8')
-        return self._json(res)
+            return self._json(capsule_upload_job(d, job_id, str(got.get('name') or '').strip().lower(), scale,
+                                                 got.get('mate')))
+        except UploadError as err:
+            return self._json({'error': str(err)}, err.status)
 
     def _capsule_mate(self, d):
         """An uploaded version on a mate: {folder, version, mateId} (swap the model of that mate) or {folder,
@@ -900,12 +998,19 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json({'error': 'PNG / JPG / WEBP 그림만 올릴 수 있습니다'}, 400)
             if len(items) >= 12:
                 return self._json({'error': '의상은 12벌까지 넣을 수 있습니다'}, 409)
+            sys.path.insert(0, os.path.join(ROOT, 'py'))
+            import outfit_code as OC
+            code = unquote(self.headers.get('X-Code', '') or '').strip()   # the capsule code, put in beforehand
+            if code and not OC.CODE.fullmatch(code):
+                return self._json({'error': f'code는 영문 소문자로 시작, 영문 소문자 · 숫자 · _ (예: school_uniform): {code}'}, 400)
+            if code and code in [o.get('code') for o in items] + [(outfits_file(d).get('base') or {}).get('code')]:
+                return self._json({'error': f'이미 다른 의상의 code입니다: {code}'}, 409)
             oid = 'o' + secrets.token_hex(3)
             od = d / 'outfits' / oid
             od.mkdir(parents=True)
             (od / f'cloth.{kind}').write_bytes(body)
             name = ' '.join(unquote(self.headers.get('X-Name', '') or '').split())[:40] or f'의상 {len(items) + 1}'
-            items.append({'id': oid, 'name': name, 'file': f'outfits/{oid}/cloth.{kind}'})
+            items.append(dict({'id': oid, 'name': name, 'file': f'outfits/{oid}/cloth.{kind}'}, **({'code': code} if code else {})))
             start = 'outfits'
         else:
             o = next((x for x in items if x['id'] == oid), None)
@@ -923,7 +1028,18 @@ class Handler(SimpleHTTPRequestHandler):
                     except OSError:
                         pass
                 start = 'outfits'
-        save_outfits(d, items)
+        with OUTFITS_LOCK:
+            save_outfits(d, items)
+            if oid and action is None and self.headers.get('X-Auto-Upload') == '1':   # 다 만들면 캡슐에 올리기
+                import time as _time
+                got = outfits_file(d)
+                a = got.get('auto') or {'ids': []}
+                a.update(ids=a['ids'] + [oid], at=_time.time())
+                got['auto'] = a
+                got.pop('autoDone', None)
+                (d / 'outfits.json').write_text(json.dumps(got, ensure_ascii=False), encoding='utf-8')
+        if oid and action is None and self.headers.get('X-Defer') == '1':   # more coming: the last one starts it
+            return self._json({'outfits': outfit_list(d), 'started': False, 'id': oid})
         st = json.loads(f.read_text(encoding='utf-8'))
         busy = st.get('state') in ('running', 'starting') and pid_alive(st.get('pid'))
         started = False
@@ -933,7 +1049,7 @@ class Handler(SimpleHTTPRequestHandler):
                 started = True
             except RuntimeError as err:
                 return self._json({'error': str(err)}, 409)
-        return self._json({'outfits': outfit_list(d), 'started': started})
+        return self._json({'outfits': outfit_list(d), 'started': started, 'id': oid})
 
     do_PUT = do_DELETE = do_PATCH = _not_allowed
 
@@ -956,6 +1072,7 @@ def main():
     global SEETHROUGH_PORT
     SEETHROUGH_PORT = args.seethrough_port
     server.seethrough = None if args.no_seethrough else seethrough.Manager(args.port, port=args.seethrough_port)
+    __import__('threading').Thread(target=outfits_auto_loop, daemon=True).start()   # 「다 만들면 캡슐에 올리기」
     print('Aliving2D: ' + url + 'studio/')
     if args.open_browser:
         webbrowser.open(url + ('?cam=1' if args.camera else ''))

@@ -421,8 +421,10 @@
   }
 
   function inspModel(j) {
-    const k = JSON.stringify([j.id, j.state, j.options, showSteps, j.outfits, j.outfitBase, stepsOf(j).map(x => [j.steps[x].status, j.steps[x].percent, j.steps[x].progress, j.steps[x].error]), running(j) ? Math.floor(Date.now() / 3000) : 0]);
+    const k = JSON.stringify([j.id, j.state, j.options, showSteps, j.outfits, j.outfitBase, j.outfitAuto, j.capsuleMate, stepsOf(j).map(x => [j.steps[x].status, j.steps[x].percent, j.steps[x].progress, j.steps[x].error]), running(j) ? Math.floor(Date.now() / 3000) : 0]);
     if (memo.insp === k) return;
+    const fo = document.activeElement;              // typing in the panel: draw it again once the field is left
+    if (fo && fo.tagName === 'INPUT' && fo.type === 'text' && $('inspBody').contains(fo)) return;
     memo.insp = k;
     if (showSteps === 'outfits') return inspOutfits(j);
     if (showSteps === 'capsule') return inspCapsule(j);
@@ -474,14 +476,15 @@
       btn('✕', '이 의상 지우기', () => outfitPost(j, `${o.id}/delete`, null, `'${o.name}'을(를) 지울까요?`));
       li.append(ti, info, act); list.append(li);
     });
-    const add = el('button', 'btn primary', '+ 옷 그림 넣기'); add.style.margin = '12px 18px';
-    const inp = el('input'); Object.assign(inp, { type: 'file', accept: 'image/png,image/jpeg,image/webp', hidden: true });
+    const add = el('button', 'btn primary', '+ 옷 그림 넣기 (여러 장)'); add.style.margin = '12px 18px';
+    const inp = el('input'); Object.assign(inp, { type: 'file', accept: 'image/png,image/jpeg,image/webp', hidden: true, multiple: true });
     add.onclick = () => inp.click();
     inp.onchange = () => {
-      const f = inp.files[0]; if (!f) return;
-      const name = prompt('의상 이름', f.name.replace(/\.[^.]+$/, '')); if (name === null) return;
-      outfitPost(j, '', f, null, name);
+      const st = staged(j);
+      for (const f of inp.files) st.list.push({ file: f, url: URL.createObjectURL(f), name: f.name.replace(/\.[^.]+$/, '').slice(0, 40), code: '' });
+      inp.value = ''; memo.insp = null; inspModel(j);
     };
+    const stage = outfitStage(j);
     // the picture's own clothes: a code too when an episode wears them
     const baseRow = el('div', 'rw'); baseRow.style.padding = '8px 18px';
     const bi = el('div'); bi.append(el('div', 'nm', '기본 옷 (원화)'), codeInput(j, 'base', j.outfitBase?.code));
@@ -489,8 +492,88 @@
     const sec = el('div', 'sec');
     sec.append(el('p', 'meta', '캡슐 의상 code: 에피소드가 이 code로 의상을 고릅니다 (영문 소문자, 예: school_uniform). code가 있는 의상만 메이트 의상으로 등록되고, 등록은 목록을 통째로 바꿉니다. 모델의 의상 이름도 code가 되어 다음 올리기부터 앱에 반영됩니다.'),
       baseRow, list, add, inp);
+    if (stage) sec.append(stage);
+    const au = j.outfitAuto || {};
+    if (au.pending?.length) {
+      const p = el('p', 'meta', `다 만들면 캡슐에 올립니다: ${au.pending.map(id => (items.find(o => o.id === id) || {}).name || id).join(', ')} `);
+      const x = el('button', 'redo', '취소'); x.style.opacity = 1;
+      x.onclick = async () => { await fetch(`/api/v2/jobs/${j.id}/outfits/auto`, { method: 'POST', body: '{}' }); memo.insp = null; refresh(); };
+      p.append(x); sec.append(p);
+    } else if (au.done) {
+      const t = new Date(au.done.at * 1000).toLocaleString();
+      const p = el('p', 'meta', au.done.version ? `자동으로 캡슐에 올림: ${au.done.name}/v${au.done.version}${au.done.outfitCodes?.length ? ' · 의상 ' + au.done.outfitCodes.join(', ') : ''} (${t})` : '');
+      if (au.done.error) { p.textContent += (p.textContent ? ' · ' : '') + `자동 올리기: ${au.done.error} (${t})`; p.style.color = 'var(--bad)'; }
+      sec.append(p);
+    }
     if (running(j)) sec.append(el('p', 'meta', '만드는 중에 넣은 의상은 이번 작업의 의상 단계에서 같이 만듭니다.'));
     $('inspBody').replaceChildren(sec);
+  }
+
+  // outfits picked but not put in yet (several at once): a name and the capsule code each, then 「넣기」
+  const stagedBy = {};
+  const staged = j => stagedBy[j.id] || (stagedBy[j.id] = { list: [], auto: !!j.capsuleMate });
+  const CODE_RE = /^[a-z][a-z0-9_]{0,39}$/;
+  function outfitStage(j) {
+    const st = staged(j);
+    if (!st.list.length) return null;
+    const box = el('div', 'sec'); box.style.cssText = 'margin:0 18px 12px;padding:10px;border:1px dashed var(--line,#444);border-radius:8px';
+    box.append(el('div', 'nm', `넣을 의상 ${st.list.length}벌 - 이름과 캡슐 code를 정해 주세요`));
+    const ul = el('ul', 'rows'); ul.style.padding = '0';
+    const field = (v, ph, set, mono) => {
+      const i = el('input'); Object.assign(i, { type: 'text', value: v, placeholder: ph, spellcheck: false });
+      i.style.cssText = `margin-top:4px;width:100%;font:12px ${mono ? 'ui-monospace,monospace' : 'inherit'};padding:3px 6px;background:var(--raise);color:inherit;border:1px solid var(--line,#333);border-radius:4px`;
+      i.onkeydown = e => e.stopPropagation(); i.oninput = () => set(i.value); return i;
+    };
+    st.list.forEach((x, i) => {
+      const li = el('li', 'rw'), ti = el('div', 'ti'), img = el('img'), info = el('div'), act = el('div');
+      li.style.cursor = 'default'; img.src = x.url; img.alt = ''; ti.append(img);
+      info.append(field(x.name, '의상 이름', v => x.name = v), field(x.code, 'code (예: school_uniform, 비우면 등록 안 함)', v => x.code = v.trim(), true));
+      const rm = el('button', 'redo', '✕'); rm.style.opacity = 1; rm.title = '빼기';
+      rm.onclick = () => { URL.revokeObjectURL(x.url); st.list.splice(i, 1); memo.insp = null; inspModel(j); };
+      act.append(rm); li.append(ti, info, act); ul.append(li);
+    });
+    const lab = el('label', 'meta'); lab.style.cssText = 'display:flex;gap:6px;align-items:center;margin:8px 0';
+    const cb = el('input'); cb.type = 'checkbox'; cb.checked = st.auto && !!j.capsuleMate; cb.disabled = !j.capsuleMate;
+    cb.onchange = () => st.auto = cb.checked;
+    lab.append(cb, document.createTextNode(j.capsuleMate
+      ? `다 만들면 바로 캡슐에 올리기 (메이트 '${j.capsuleMate.name || j.capsuleMate.id}'의 모델 새 버전 + code 있는 의상 등록, 실제 서비스에 반영)`
+      : '다 만들면 캡슐에 올리기 - 먼저 캡슐에 한 번 올려 메이트를 정해야 쓸 수 있습니다'));
+    const go = el('button', 'btn primary', `넣기 (${st.list.length}벌, 약 ${st.list.length * 20}분)`);
+    const cancel = el('button', 'btn', '모두 빼기');
+    cancel.onclick = () => { st.list.forEach(x => URL.revokeObjectURL(x.url)); st.list = []; memo.insp = null; inspModel(j); };
+    go.onclick = async () => {
+      const taken = new Set([j.outfitBase?.code, ...(j.outfits || []).map(o => o.code)].filter(Boolean)), seen = new Set();
+      for (const x of st.list) {
+        if (!x.name.trim()) return toast('이름이 빈 의상이 있습니다');
+        if (x.code && !CODE_RE.test(x.code)) return toast(`code는 영문 소문자로 시작, 영문 소문자 · 숫자 · _ : ${x.code}`);
+        if (x.code && (taken.has(x.code) || seen.has(x.code))) return toast(`code가 겹칩니다: ${x.code}`);
+        if (x.code) seen.add(x.code);
+      }
+      if ((j.outfits || []).length + st.list.length > 12) return toast('의상은 12벌까지 넣을 수 있습니다');
+      const auto = cb.checked && !cb.disabled;
+      if (auto && !st.list.some(x => x.code) && !confirm('code가 있는 의상이 없습니다. 그래도 다 만들면 모델을 올릴까요?')) return;
+      go.disabled = cancel.disabled = true;
+      while (st.list.length) {
+        const x = st.list[0], last = st.list.length === 1;
+        go.textContent = `넣는 중… (${x.name})`;
+        const h = { 'X-Name': encodeURIComponent(x.name.trim()) };
+        if (x.code) h['X-Code'] = encodeURIComponent(x.code);
+        if (!last) h['X-Defer'] = '1';
+        if (auto) h['X-Auto-Upload'] = '1';
+        const r = await fetch(`/api/v2/jobs/${j.id}/outfits`, { method: 'POST', body: x.file, headers: h });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) {
+          toast(`${x.name}: ${d.error || '넣지 못했습니다'}` + (st.list.length > 1 ? ' - 남은 의상은 그대로 두었습니다' : ''));
+          if (!last) fetch(`/api/v2/jobs/${j.id}/rerun?from=outfits`, { method: 'POST' }).catch(() => {});   // the ones put in already
+          break;
+        }
+        j.outfits = d.outfits; URL.revokeObjectURL(x.url); st.list.shift();
+      }
+      memo.insp = memo.bar = null; setTimeout(refresh, 500); inspModel(j);
+    };
+    const row = el('div'); row.style.cssText = 'display:flex;gap:8px'; row.append(go, cancel);
+    box.append(ul, lab, row);
+    return box;
   }
 
   // a bucket folder name from the model's name: Korean romanized (Revised Romanization, syllable by syllable:

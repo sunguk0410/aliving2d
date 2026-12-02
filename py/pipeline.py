@@ -318,47 +318,90 @@ def step_outfits(job):
     import outfit as O
     base = job.f('base.png')
     stamp = os.path.getmtime(base)
-    items = O.listing(job.dir)
-    made, failed = [], []
-    for o in items:
-        oid, name = o['id'], o.get('name') or o['id']
-        d = O.folder(job.dir, oid)
-        st = O.state(job.dir, oid)
-        f = lambda n: os.path.join(d, n)
-        if st.get('base') != stamp:                 # a new base picture: everything of this outfit again
-            for n in ('dressed.png', 'outfit.png', 'outfit.psd'):
-                if os.path.exists(f(n)):
-                    os.remove(f(n))
-        elif st.get('status') == 'done' and os.path.exists(f('outfit.psd')):
-            made.append(oid)
-            continue
-        try:
-            cloth = O.cloth_file(job.dir, oid)
-            if not cloth:
-                raise RuntimeError('옷 그림이 없습니다')
-            O.set_state(job.dir, oid, status='running', error=None, base=stamp)
-            if not os.path.exists(f('dressed.png')):
-                job.set('outfits', progress=f'{name}: 옷 입히는 그림 (GPT)', percent=None)
-                O.dress(base, cloth, f('dressed.png'))
-            warp, miss = O.align(base, f('dressed.png'), f('outfit.png'))
-            O.set_state(job.dir, oid, warp=warp, miss=miss)
-            if miss > O.MAX_MISS:
-                raise RuntimeError(f'GPT가 얼굴·자세까지 바꿔 그렸습니다 (차이 {miss:.2f}). 다시 돌리거나 다른 옷 그림을 써 주세요')
-            job.set('outfits', progress=f'{name}: 파츠 나누기', percent=None)
-            run_seethrough(f('outfit.png'), f('outfit.psd'),
-                           lambda **kw: job.set('outfits', progress=f'{name}: ' + str(kw.get('progress') or '파츠 나누기'),
-                                                percent=kw.get('percent')), f('st'))
-            O.set_state(job.dir, oid, status='done', error=None)
-            made.append(oid)
-        except Exception as err:  # noqa: BLE001 - the other outfits go on
-            traceback.print_exc()
-            O.set_state(job.dir, oid, status='error', error=str(err)[-300:])
-            failed.append(oid)
+    made, failed, items = [], [], []
+    while True:                                    # outfits added while this runs (several put in at once) too
+        todo = [o for o in O.listing(job.dir) if o['id'] not in made and o['id'] not in failed]
+        if not todo:
+            break
+        items += todo
+        for o in todo:
+            _outfit(job, O, o, base, stamp, made, failed)
     json.dump({'made': made, 'failed': failed}, open(job.f(OUT['outfits']), 'w'))
     job.set('outfits', progress=None, percent=None)
     if items and not made:
         raise RuntimeError('의상을 하나도 만들지 못했습니다 (의상 목록의 오류 참고)')
     return {'made': len(made), 'failed': len(failed)}
+
+
+def _outfit(job, O, o, base, stamp, made, failed):
+    """One outfit: dress (GPT), line up, split; its error kept in its state.json."""
+    oid, name = o['id'], o.get('name') or o['id']
+    d = O.folder(job.dir, oid)
+    st = O.state(job.dir, oid)
+    f = lambda n: os.path.join(d, n)
+    if st.get('base') != stamp:                 # a new base picture: everything of this outfit again
+        for n in ('dressed.png', 'outfit.png', 'outfit.psd'):
+            if os.path.exists(f(n)):
+                os.remove(f(n))
+    elif st.get('status') == 'done' and os.path.exists(f('outfit.psd')):
+        made.append(oid)
+        return
+    try:
+        cloth = O.cloth_file(job.dir, oid)
+        if not cloth:
+            raise RuntimeError('옷 그림이 없습니다')
+        O.set_state(job.dir, oid, status='running', error=None, base=stamp)
+        region = O.face_region(job.dir, base)
+        best = None                              # (miss, warp) of the closest drawing, kept as *_best.png
+        for k in range(O.TRIES):
+            if not os.path.exists(f('dressed.png')):
+                job.set('outfits', progress=f'{name}: 옷 입히는 그림 (GPT{f" {k + 1}번째" if k else ""})', percent=None)
+                O.dress(base, cloth, f('dressed.png'))
+            warp, miss = O.align(base, f('dressed.png'), f('outfit.png'), region)
+            if miss <= O.MAX_MISS:
+                best = None
+                break
+            if best is None or miss < best[0]:
+                best = (miss, warp)
+                for n in ('dressed', 'outfit'):
+                    shutil.copyfile(f(n + '.png'), f(n + '_best.png'))
+            os.remove(f('dressed.png'))          # drawn again on the next try
+        if best:                                 # every try failed: the closest drawing stays to look at
+            miss, warp = best
+            for n in ('dressed', 'outfit'):
+                os.replace(f(n + '_best.png'), f(n + '.png'))
+        for n in ('dressed_best.png', 'outfit_best.png'):
+            if os.path.exists(f(n)):
+                os.remove(f(n))
+        O.set_state(job.dir, oid, warp=warp, miss=miss)
+        if best:
+            raise RuntimeError(f'GPT가 {O.TRIES}번 모두 얼굴·자세까지 바꿔 그렸습니다 (가장 작은 차이 {miss:.2f}). 다른 옷 그림을 써 주세요')
+        job.set('outfits', progress=f'{name}: 파츠 나누기', percent=None)
+        run_seethrough(f('outfit.png'), f('outfit.psd'),
+                       lambda **kw: job.set('outfits', progress=f'{name}: ' + str(kw.get('progress') or '파츠 나누기'),
+                                            percent=kw.get('percent')), f('st'))
+        job.set('outfits', progress=f'{name}: 2배 업스케일', percent=None)
+        outfit_2x(d)
+        import upscale
+        upscale.unload()
+        O.set_state(job.dir, oid, status='done', error=None)
+        made.append(oid)
+    except Exception as err:  # noqa: BLE001 - the other outfits go on
+        traceback.print_exc()
+        O.set_state(job.dir, oid, status='error', error=str(err)[-300:])
+        failed.append(oid)
+
+
+def outfit_2x(d):
+    """The outfit's picture enlarged 2x by the anime upscaler (outfit_2x.png), like base_2x.png for the base body:
+    the outfit's layers are coloured from it, so its lines come out as clean as the base clothes' (the split itself
+    stays at see-through's size, like the body's). Made again when outfit.png is newer. Returns its path."""
+    src, out = os.path.join(d, 'outfit.png'), os.path.join(d, 'outfit_2x.png')
+    if not os.path.exists(out) or os.path.getmtime(out) < os.path.getmtime(src):
+        import upscale
+        from PIL import Image
+        upscale.upscale(Image.open(src), 2).save(out)
+    return out
 
 
 def options(job):
@@ -406,7 +449,10 @@ def step_rig(job):
         d = O.folder(job.dir, o['id'])
         if O.state(job.dir, o['id']).get('status') == 'done' and os.path.exists(os.path.join(d, 'outfit.psd')):
             outfits.append(dict(name=o['id'], label=lab[o['id']], psd=os.path.join(d, 'outfit.psd'),
-                                png=os.path.join(d, 'outfit.png')))
+                                png=outfit_2x(d)))   # coloured from the 2x picture like the base (older outfits: made here)
+    if outfits:
+        import upscale
+        upscale.unload()
     m, info = compose(job.f('body.psd'), job.f('base_2x.png'), job.f('head.psd'), box, job.f('head.png'), out,
                       have('mouth.png'), have('smile.png'), ears=opts.get('ears', True), ears_covered=have('ears.png'),
                       ears_split=have('ears.psd'),
@@ -488,6 +534,13 @@ def main():
             else:
                 job.set('outfits', status='skipped', error=None, why='의상 없음')
         ok = ok and job.run('rig', lambda: step_rig(job))
+        for _ in range(3):                           # outfits put in while the rig ran: made and rigged too
+            import outfit as O
+            if not ok or not [o for o in O.listing(job.dir) if not O.state(job.dir, o['id']).get('status')]:
+                break
+            for k in ('outfits', 'rig'):
+                job.st['steps'][k]['status'] = 'waiting'
+            ok = job.run('outfits', lambda: step_outfits(job)) and job.run('rig', lambda: step_rig(job))
     job.top(state='done' if ok else 'error', pid=None)
 
 

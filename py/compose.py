@@ -96,8 +96,10 @@ def edge_weight(H, W, x0, y0, x1, y1, feather_x, feather_bottom):
 
 def compose(body_psd, base_png, head_psd, box, head_png, out, mouth_open=None, smile_eyes=None, ears=True, extras=(), ears_covered=None,
             own_expressions=None,
-            ears_split=None, outfits=()):
-    """outfits: [{name, label, psd, png}] - splits of the base picture redrawn in other tops (outfit.py)"""
+            ears_split=None, outfits=(), tex_scale=2):
+    """outfits: [{name, label, psd, png}] - splits of the base picture redrawn in other tops (outfit.py)
+    tex_scale: the body's (and outfits') textures this many times finer than the canvas, from the 2x pictures
+    (hires.py); the face has its own finer canvas already"""
     img_size = Image.open(base_png).size
     # --- the head: the whole face rig, on its own (finer) canvas
     head = load_psd(head_psd, grid=60)
@@ -159,8 +161,10 @@ def compose(body_psd, base_png, head_psd, box, head_png, out, mouth_open=None, s
         if p.name in ('back hair', 'front hair', 'neck', 'neckwear', 'headwear'):
             keys['angleX'] = {-1.0: turn_disp(p, Lb, -TURN_X, Rb, Db), 0.0: z, 1.0: turn_disp(p, Lb, TURN_X, Rb, Db)}
             keys['angleY'] = {-1.0: nod_disp(p, Lb, -TURN_Y, Rb, Db), 0.0: z, 1.0: nod_disp(p, Lb, TURN_Y, Rb, Db)}
-        return part_spec(name or (p.name + '@body' if p.name == 'front hair' else p.name), p.rgba, p.warp, keys,
+        spec = part_spec(name or (p.name + '@body' if p.name == 'front hair' else p.name), p.rgba, p.warp, keys,
                          opacity, group, p.clip, bones=getattr(p, 'bones', None))
+        spec['src'] = getattr(p, 'src', base_png)    # the picture it was coloured from: its finer texture (hires.py)
+        return spec
 
     # the outfits: their clothing layers next to the base ones, switched by outfit_<name> (outfit.py)
     from outfit import parts as outfit_parts, weave
@@ -207,7 +211,7 @@ def compose(body_psd, base_png, head_psd, box, head_png, out, mouth_open=None, s
                      for o in outfit_list]
     model = write(specs, body.size, out, params=PARAMS + EXPR_PARAMS + BODY_PARAMS + (ARM_PARAMS if arms else []) + outfit_params,
                   physics=physics, arms=arms, extras=extras, outfits=outfit_list,
-                  own_expressions=own_expressions)
+                  own_expressions=own_expressions, tex_scale=tex_scale)
     return model, dict(k=k, ox=ox, oy=oy, head_parts=sum(1 for s_ in specs if s_.get('xf')))
 
 
