@@ -70,6 +70,43 @@ def set_state(job_dir, oid, **kw):
     json.dump(st, open(os.path.join(folder(job_dir, oid), 'state.json'), 'w', encoding='utf-8'), ensure_ascii=False)
 
 
+def cutout(psd_path, png, out):
+    """The picture without its background (the capsule's outfit picture): the alpha = every layer of its
+    see-through split together (all of them are the character; there is no background layer), placed back on the
+    picture; the plain white the edges were blended with is taken out of their colour (no white rim on a dark
+    page). Made again when the split or the picture is newer. Returns out."""
+    if os.path.exists(out) and os.path.getmtime(out) >= max(os.path.getmtime(psd_path), os.path.getmtime(png)):
+        return out
+    from PIL import Image
+    from psd_tools import PSDImage
+    psd = PSDImage.open(psd_path)
+    P = psd.width
+    clear = np.ones((P, P), np.float32)                  # 1 - alpha of all layers together
+    for layer in psd.descendants():
+        if layer.is_group() or not layer.visible:
+            continue
+        im = layer.topil()
+        if im is None:
+            continue
+        a = np.asarray(im.convert('RGBA'))[..., 3].astype(np.float32) / 255.0
+        x0, y0 = layer.offset
+        cx0, cy0 = max(0, x0), max(0, y0)
+        sub = clear[cy0:y0 + a.shape[0], cx0:x0 + a.shape[1]]
+        sub *= 1 - a[cy0 - y0:cy0 - y0 + sub.shape[0], cx0 - x0:cx0 - x0 + sub.shape[1]]
+    pic = Image.open(png).convert('RGB')
+    W, H = pic.size
+    s = P / max(W, H)                                    # see-through's square: padded, scaled (compose.psd_map)
+    ox, oy = (P - W * s) / 2, (P - H * s) / 2
+    A = Image.fromarray(((1 - clear) * 255 + 0.5).astype(np.uint8))
+    A = np.asarray(A.crop((round(ox), round(oy), round(ox + W * s), round(oy + H * s))).resize((W, H), Image.BICUBIC))
+    A = A.astype(np.float32) / 255.0
+    rgb = np.asarray(pic).astype(np.float32) / 255.0
+    rgb = np.clip((rgb - (1 - A[..., None])) / np.maximum(A, 1e-3)[..., None], 0, 1)   # white out of the edge
+    rgb[A < 0.02] = 0
+    Image.fromarray((np.dstack([rgb, A]) * 255 + 0.5).astype(np.uint8), 'RGBA').save(out)
+    return out
+
+
 def cloth_file(job_dir, oid):
     d = folder(job_dir, oid)
     for n in sorted(os.listdir(d)) if os.path.isdir(d) else ():

@@ -450,6 +450,14 @@ def step_rig(job):
         if O.state(job.dir, o['id']).get('status') == 'done' and os.path.exists(os.path.join(d, 'outfit.psd')):
             outfits.append(dict(name=o['id'], label=lab[o['id']], psd=os.path.join(d, 'outfit.psd'),
                                 png=outfit_2x(d)))   # coloured from the 2x picture like the base (older outfits: made here)
+            try:                                     # the capsule's outfit picture without its background
+                O.cutout(os.path.join(d, 'outfit.psd'), outfit_2x(d), os.path.join(d, 'outfit_cut.png'))
+            except Exception:  # noqa: BLE001 - the plain picture goes up instead
+                traceback.print_exc()
+    try:                                             # the picture's own clothes too (an episode may wear them)
+        O.cutout(job.f('body.psd'), job.f('base_2x.png'), job.f('base_cut.png'))
+    except Exception:  # noqa: BLE001
+        traceback.print_exc()
     if outfits:
         import upscale
         upscale.unload()

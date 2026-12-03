@@ -349,9 +349,12 @@ def capsule_outfits(C, d, folder=None):
     if not t.get('mateId'):
         return None
     items, base = outfit_list(d), dict(outfits_file(d).get('base') or {})
-    todo = [(o, d / 'outfits' / o['id'] / 'outfit.png') for o in items if o.get('code') and o.get('status') == 'done']
+    # the picture without its background (outfit.cutout, made at the rig), else the plain one
+    pick = lambda *ps: next((p for p in ps if p.is_file()), ps[-1])
+    todo = [(o, pick(d / 'outfits' / o['id'] / 'outfit_cut.png', d / 'outfits' / o['id'] / 'outfit.png'))
+            for o in items if o.get('code') and o.get('status') == 'done']
     if base.get('code'):
-        todo.insert(0, (base, d / 'base_2x.png'))
+        todo.insert(0, (base, pick(d / 'base_cut.png', d / 'base_2x.png')))
     if not todo:
         return []
     if not folder:

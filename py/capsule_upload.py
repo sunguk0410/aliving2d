@@ -316,8 +316,13 @@ def outfit_image(png_path):
     with open(png_path, 'rb') as f:
         raw = f.read()
     im = Image.open(io.BytesIO(raw))
-    im = im.convert('RGBA' if 'A' in im.getbands() else 'RGB')
-    im.thumbnail(OUTFIT_SIZE, Image.LANCZOS)
+    if 'A' in im.getbands():                 # a cut-out picture (outfit.cutout): shrunk premultiplied, no dark rim
+        im = im.convert('RGBA').convert('RGBa')
+        im.thumbnail(OUTFIT_SIZE, Image.LANCZOS)
+        im = im.convert('RGBA')
+    else:
+        im = im.convert('RGB')
+        im.thumbnail(OUTFIT_SIZE, Image.LANCZOS)
     out = io.BytesIO()
     im.save(out, 'WEBP', quality=88, method=6)
     return out.getvalue(), hashlib.sha1(raw).hexdigest()[:16]
