@@ -9,11 +9,14 @@
  *   p.track({ ParamAngleX: 12, ParamEyeLOpen: 0.8, ... })   // camera values, Live2D IDs or v2 IDs, every frame
  *   p.trackArms({ armLX, armLY, armRX, armRY })              // engine/tracking.js armParams(p.model, rel)
  *   p.lookAt(x, y)                        // -1..1, when there is no camera (mouse, idle wandering)
+ *   const stop = p.lipSync(audioEl)       // mouth follows the voice's loudness (<audio> or a Web Audio node); stop()
+ *   p.mouth(0.7)                          // or set the mouth yourself every frame (0..1)
  *   p.outfits; p.setOutfit('o1a2b3')       // the tops the model can wear (model.json outfits), cross-faded
  *   p.destroy();
  *
  * Layers each frame, later ones win: tracking / lookAt → breathing → expression (eased 0.3 s; blink multiplies the
- * expression's eye openness) → idle motion (added on top) → the playing motion (faded in / out 0.3 s) → physics.
+ * expression's eye openness) → idle motion (added on top) → the playing motion (faded in / out 0.3 s) → lip sync
+ * (opens the mouth at least as far as the voice) → physics.
  * Same rules as viewer/index.html.
  */
 (function (root) {
@@ -38,6 +41,16 @@
     return cands[cands.length - 1];
   }
 
+  const TALK_WIDE = -0.55;   // mouth width while talking: the 'o' vowel, as py/motions.py ROUND (the talk motion)
+
+  /** loudness of one audio frame (samples -1..1) → mouth open 0..1: RMS below floor is silence, floor + range is wide open */
+  function mouthLevel(samples, floor = 0.02, range = 0.15) {
+    let s = 0;
+    for (let i = 0; i < samples.length; i++) s += samples[i] * samples[i];
+    const rms = Math.sqrt(s / Math.max(1, samples.length));
+    return Math.max(0, Math.min(1, (rms - floor) / range));
+  }
+
   class Player {
     constructor(model, opts) {
       this.model = model;
@@ -50,6 +63,7 @@
       // an expression's pose ('add': head / body offsets, Live2D's Add blend): added on top of whatever moves the
       // head this frame (tracking, gaze, idle, motions) and taken off again before the next frame
       this.pose = {}; this.poseFrom = {}; this.poseNow = {};
+      this.mouthV = 0; this.mouthAt = -1e9; this.speakW = 0; this.lipNow = {}; this.lip = null;
       this.motion = null; this.queue = [];
       this.idleMo = (json.motions || []).find(x => x.group === 'Idle') || null;
       this.idleW = 0; this.idleLast = {};
@@ -148,12 +162,41 @@
     trackArms(values) { this.arms = values; this.armsAt = performance.now(); }
     lookAt(x, y) { this.look = { x, y }; this.lookSet = performance.now(); }
 
+    /** lip sync, every frame: mouth open 0..1 from the voice's loudness. Opens the mouth at least this far over whatever
+     *  the expression / motion has; let go 150 ms after the last call. Head, eyes and blinking keep going (unlike track) */
+    mouth(v) { this.mouthV = v; this.mouthAt = performance.now(); }
+
+    /** lip sync from playing audio: an <audio>/<video> element or a Web Audio node (then ctx = its context).
+     *  floor / range: the loudness (RMS) that is still silence and how much more opens the mouth fully. Returns stop() */
+    lipSync(source, { ctx, floor = 0.02, range = 0.15 } = {}) {
+      this.stopLipSync();
+      let node = source;
+      if (typeof AudioNode === 'undefined' || !(source instanceof AudioNode)) {
+        ctx = ctx || this.audioCtx || (this.audioCtx = new AudioContext());
+        // an element can be wired to Web Audio only once: keep its node on it, and keep it playing to the speakers
+        node = source._capsuleAudio || (source._capsuleAudio = ctx.createMediaElementSource(source));
+        node.connect(ctx.destination);
+      }
+      const an = node.context.createAnalyser(); an.fftSize = 1024;
+      node.connect(an);
+      const buf = new Float32Array(an.fftSize);
+      this.lip = { level: () => { an.getFloatTimeDomainData(buf); return mouthLevel(buf, floor, range); }, an, node, v: 0 };
+      return () => this.stopLipSync();
+    }
+
+    stopLipSync() {
+      if (!this.lip) return;
+      try { this.lip.node.disconnect(this.lip.an); } catch (e) { /* already gone */ }
+      this.lip = null;
+    }
+
     put(id, v) { if (this.has(id)) this.model.set(id, v); }
     approach(id, goal, k) { if (id in this.model.params) this.model.set(id, this.model.params[id] + (goal - this.model.params[id]) * k); }
 
     frame(now) {
       const m = this.model, P = m.params, o = this.opts;
       for (const [id, v] of Object.entries(this.poseNow)) if (id in P) m.set(id, P[id] - v);   // last frame's pose off
+      for (const [id, v] of Object.entries(this.lipNow)) if (id in P) m.set(id, P[id] - v);     // and last frame's lip sync
       const camOn = now - this.trackedAt < 500;
       // 1. tracking, or looking somewhere by itself
       if (camOn) {
@@ -246,6 +289,23 @@
         if (Math.abs(v) > 1e-5) { m.set(id, P[id] + v); poseNow[id] = v; }
       }
       this.poseNow = poseNow;
+      // 5c. lip sync: the voice opens the mouth at least this far (opens fast, closes a little slower)
+      if (this.lip) {
+        const v = this.lip.level();
+        this.lip.v += (v - this.lip.v) * (v > this.lip.v ? 0.6 : 0.3);
+        this.mouth(this.lip.v);
+      }
+      const talking = now - this.mouthAt < 150, lipNow = {};
+      this.speakW += ((talking ? 1 : 0) - this.speakW) * 0.15;
+      if (talking && 'mouthOpen' in P) {
+        const add = Math.max(0, Math.min(1, this.mouthV) - P.mouthOpen);
+        if (add > 0) { m.set('mouthOpen', P.mouthOpen + add); lipNow.mouthOpen = add; }
+      }
+      if (this.speakW > 1e-3 && 'mouthWide' in P) {   // a round 'o' mouth while talking, like the talk motion
+        const d = (TALK_WIDE - P.mouthWide) * this.speakW;
+        m.set('mouthWide', P.mouthWide + d); lipNow.mouthWide = d;
+      }
+      this.lipNow = lipNow;
       // 6. the outfit cross-fade (the weights of the two outfits sum to 1 all the way)
       if (this.fit) {
         const u = Math.min(1, (now - this.fit.start) / this.fit.ms), e = ease(u);
@@ -272,5 +332,5 @@
     return p;
   }
 
-  root.CapsuleV2Player = { create, Player, pickReaction, curveAt };
+  root.CapsuleV2Player = { create, Player, pickReaction, curveAt, mouthLevel };
 })(typeof window !== 'undefined' ? window : globalThis);
